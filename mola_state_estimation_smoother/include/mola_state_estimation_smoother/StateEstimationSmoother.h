@@ -250,7 +250,6 @@ class StateEstimationSmoother : public mola::NavStateFilter,
      *  ever measured). Re-initializes the smoother's factor graph, so it
      *  should be called before any run-relevant sensor fusion, not mid-run.
      */
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE)
     void set_geo_reference(const mola::Georeferencing& georef) override;
 
     /** Implements NavStateFilter::get_geo_reference(): the fixed geo-reference,
@@ -259,7 +258,6 @@ class StateEstimationSmoother : public mola::NavStateFilter,
      *  std::nullopt otherwise.
      */
     [[nodiscard]] std::optional<mola::Georeferencing> get_geo_reference() const override;
-#endif
 
     /** Writes the current geo-reference (see get_geo_reference()) to a YAML
      *  file, in the mp2p_icp georeferencing format. Returns false if there is
@@ -358,11 +356,8 @@ class StateEstimationSmoother : public mola::NavStateFilter,
         const std::string& frame_id) const;
 
     /// Implements NavStateFilter::has_converged_localization
-    [[nodiscard]] bool has_converged_localization(mrpt::poses::CPose3DPDFGaussian& pose) const
-#if MOLA_VERSION_CHECK(2, 5, 0)
-        override
-#endif
-        ;
+    [[nodiscard]] bool has_converged_localization(
+        mrpt::poses::CPose3DPDFGaussian& pose) const override;
 
     /// Returns the current georeferencing, if available
     [[nodiscard]] std::optional<mola::Georeferencing> current_georeferencing() const;

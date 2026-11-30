@@ -41,7 +41,6 @@
 #include <iostream>
 #include <optional>
 
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE)
 namespace
 {
 const bool VERBOSE = mrpt::get_env<bool>("VERBOSE", false);
@@ -275,17 +274,12 @@ void test_georef_enu_outputs()
     mrpt::system::deleteFile(file);
 }
 }  // namespace
-#endif
 
 int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
 {
     try
     {
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE)
         test_georef_enu_outputs();
-#else
-        std::cout << "Skipped: this mola_kernel has no NavStateFilter::get_geo_reference().\n";
-#endif
         std::cout << "All tests passed." << std::endl;
         return 0;
     }

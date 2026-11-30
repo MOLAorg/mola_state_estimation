@@ -1001,7 +1001,6 @@ void StateEstimationSimple::fuse_all_pending_odometry()
     fuse_pending_odometry_up_to(state_.pending_odometry.rbegin()->first.first);
 }
 
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE)
 void StateEstimationSimple::set_geo_reference(const mola::Georeferencing& georef)
 {
     apply_deferred_pose();
@@ -1014,7 +1013,6 @@ std::optional<mola::Georeferencing> StateEstimationSimple::get_geo_reference() c
     auto lck = std::scoped_lock(state_mtx_);
     return geo_reference_;
 }
-#endif
 
 void StateEstimationSimple::fuse_gnss(const mrpt::obs::CObservationGPS& gps)
 {
@@ -1424,7 +1422,6 @@ void StateEstimationSimple::fuse_twist(
     MRPT_LOG_DEBUG_STREAM("fuse_twist(): twist_cov= " << state_.last_twist_cov->asString());
 }
 
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_TRANSFORM_FRAME)
 bool StateEstimationSimple::transform_frame(const mrpt::poses::CPose3D& b)
 {
     apply_deferred_pose();
@@ -1451,7 +1448,6 @@ bool StateEstimationSimple::transform_frame(const mrpt::poses::CPose3D& b)
         src.last_pose->changeCoordinatesReference(b);
     }
 
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE)
     // The ENU-to-map transform ends in the map frame, so it must follow it.
     // The geodetic datum (geo_coord) is a property of the Earth, not of the
     // map frame, hence left untouched.
@@ -1459,7 +1455,6 @@ bool StateEstimationSimple::transform_frame(const mrpt::poses::CPose3D& b)
     {
         geo_reference_->T_enu_to_map.changeCoordinatesReference(b);
     }
-#endif
 
     // Deliberately NOT touched: last_twist / last_twist_cov / vel_filter_P and
     // the buffered IMU readings. All of them live in the vehicle's own frame
@@ -1472,7 +1467,6 @@ bool StateEstimationSimple::transform_frame(const mrpt::poses::CPose3D& b)
 
     return true;
 }
-#endif
 
 std::optional<NavState> StateEstimationSimple::estimated_navstate(
     const mrpt::Clock::time_point& timestamp, [[maybe_unused]] const std::string& frame_id)

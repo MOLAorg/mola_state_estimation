@@ -975,7 +975,6 @@ void StateEstimationSmoother::reinitialize_gtsam_locked()
     }
 }
 
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE)
 void StateEstimationSmoother::set_geo_reference(const mola::Georeferencing& georef)
 {
     auto lck = mrpt::lockHelper(stateMutex_);
@@ -994,7 +993,6 @@ void StateEstimationSmoother::set_geo_reference(const mola::Georeferencing& geor
     // same key a second time into the still-pending newValues and throw.
     reset_locked(false);
 }
-#endif
 
 bool StateEstimationSmoother::reference_frame_position_observed()
 {
@@ -6144,13 +6142,11 @@ std::map<std::string, StateEstimationSmoother::GnssBiasEstimate>
     return lastGnssBiases_;
 }
 
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE)
 std::optional<mola::Georeferencing> StateEstimationSmoother::get_geo_reference() const
 {
     auto lck = mrpt::lockHelper(stateMutex_);
     return get_geo_reference_locked();
 }
-#endif
 
 std::optional<mola::Georeferencing> StateEstimationSmoother::get_geo_reference_locked() const
 {

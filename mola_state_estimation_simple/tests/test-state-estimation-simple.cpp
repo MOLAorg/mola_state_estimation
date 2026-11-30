@@ -803,7 +803,6 @@ void seed_anchor(
 }
 }  // namespace
 
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE)
 // Test 10: RTK fix pulls the anchor toward the absolute GNSS map position.
 void test_gnss_rtk_pulls_anchor()
 {
@@ -1059,7 +1058,6 @@ void test_gnss_significant_3d_lever_arm()
 
     std::cout << "OK\n";
 }
-#endif
 
 // --------------------------------------------------------------------------
 // Test: IMU arrival order must not change the estimate
@@ -1527,7 +1525,6 @@ void test_initial_twist_invalid_sigma_rejected()
     std::cout << "OK\n";
 }
 
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_TRANSFORM_FRAME)
 // A change of the map frame must not disturb an odometry source, whose
 // observations keep arriving in their own, untouched, reference frame.
 void test_transform_frame_leaves_odometry_frame_alone()
@@ -1580,7 +1577,6 @@ void test_transform_frame_leaves_odometry_frame_alone()
     std::cout << "OK\n";
 }
 
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE)
 // The ENU-to-map transform ends in the map frame, so a change of that frame
 // must carry it along; otherwise later GNSS fixes land in the stale frame.
 void test_transform_frame_updates_geo_reference()
@@ -1617,8 +1613,6 @@ void test_transform_frame_updates_geo_reference()
 
     std::cout << "OK\n";
 }
-#endif
-#endif
 
 }  // namespace
 
@@ -2349,7 +2343,6 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
         test_fuse_pose_deferred();
         test_fuse_pose_deferred_consecutive();
 #endif
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE)
         test_gnss_rtk_pulls_anchor();
         test_gnss_gated_out();
         test_gnss_covariance_floor();
@@ -2358,13 +2351,8 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
         test_gnss_disabled_ignores();
         test_gnss_bad_covariance_rejected();
         test_gnss_significant_3d_lever_arm();
-#endif
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_TRANSFORM_FRAME)
         test_transform_frame_leaves_odometry_frame_alone();
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE)
         test_transform_frame_updates_geo_reference();
-#endif
-#endif
 
         std::cout << "\nAll StateEstimationSimple tests passed!\n";
         return 0;

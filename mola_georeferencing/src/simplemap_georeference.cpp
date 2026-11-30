@@ -14,15 +14,11 @@
 
 // MOLA+MRPT
 #include <mola_georeferencing/simplemap_georeference.h>
+#include <mola_imu_preintegration/LocalVelocityBuffer.h>
+#include <mp2p_icp/update_velocity_buffer_from_obs.h>
 #include <mrpt/core/get_env.h>
 #include <mrpt/poses/gtsam_wrappers.h>
 #include <mrpt/topography/conversions.h>
-
-#if __has_include(<mp2p_icp/update_velocity_buffer_from_obs.h>)
-#include <mola_imu_preintegration/LocalVelocityBuffer.h>
-#include <mp2p_icp/update_velocity_buffer_from_obs.h>
-#define HAS_VELOCITY_BUFFER
-#endif
 
 // gtsam factors:
 #include <gtsam/nonlinear/LevenbergMarquardtOptimizer.h>
@@ -848,7 +844,6 @@ mola::IMUFrames mola::extract_imu_frames_from_sm(const mrpt::maps::CSimpleMap& s
         // skipped (attitude is unaffected: it has no buffered equivalent).
         std::optional<gtsam::Vector3> bufferedAcc;
 
-#if defined(HAS_VELOCITY_BUFFER)
         {
             mola::imu::LocalVelocityBuffer lvb;
             for (const auto& o : *sf)
@@ -880,7 +875,6 @@ mola::IMUFrames mola::extract_imu_frames_from_sm(const mrpt::maps::CSimpleMap& s
                 f.normalizedAcc       = bufferedAcc;
             }
         }
-#endif
 
         // 1) Process direct CObservationIMU observations, if available. A single
         // observation may carry a gravity (accelerometer) reading, an absolute
