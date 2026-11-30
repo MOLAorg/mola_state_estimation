@@ -33,8 +33,6 @@
 #include <string>
 #include <tuple>
 
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE)
-
 namespace
 {
 const char* navStateParams =
@@ -190,13 +188,3 @@ int main()
         return 1;
     }
 }
-
-#else
-
-int main()
-{
-    std::cout << "\nSKIPPED: installed mola_kernel lacks "
-                 "NavStateFilter::set_geo_reference()/get_geo_reference()\n";
-    return 0;
-}
-#endif

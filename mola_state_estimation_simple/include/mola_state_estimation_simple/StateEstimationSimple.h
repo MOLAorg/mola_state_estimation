@@ -141,7 +141,6 @@ class StateEstimationSimple : public mola::NavStateFilter
     /** Integrates new GNSS observations into the estimator */
     void fuse_gnss(const mrpt::obs::CObservationGPS& gps) override;
 
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE)
     /** Provides the fixed geo-reference (geodetic datum + ENU->map transform)
      *  used by fuse_gnss() to convert GNSS fixes into map-frame corrections.
      *  In map-based localization this comes from the loaded `.mm` map.
@@ -150,14 +149,11 @@ class StateEstimationSimple : public mola::NavStateFilter
 
     /** Returns the currently set geo-reference, if any. */
     std::optional<mola::Georeferencing> get_geo_reference() const override;
-#endif
 
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_TRANSFORM_FRAME)
     /** Re-expresses the stored poses in a new reference frame (`p` -> `b + p`).
      *  Every velocity held here is in the vehicle's own frame, so a change of
      *  the map frame leaves the twist and its covariance untouched. */
     bool transform_frame(const mrpt::poses::CPose3D& b) override;
-#endif
 
     /** Integrates new twist estimation (in the odom frame) */
     void fuse_twist(
