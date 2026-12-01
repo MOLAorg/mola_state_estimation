@@ -2,6 +2,12 @@
 Changelog for package mola_state_estimation_smoother
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Smoother: the rotation of every prediction integrates the gyroscope readings received since its anchor, instead of extrapolating a constant angular velocity (new imu_propagation parameter, on by default; env var MOLA_NAVSTATE_IMU_PROPAGATION). Translation, covariance and the returned twist are unchanged. (`#131 <https://github.com/MOLAorg/mola_state_estimation/issues/131>`_)
+* Remove build compatibility code for mola_kernel < 3.2.0. (`#132 <https://github.com/MOLAorg/mola_state_estimation/issues/132>`_)
+* Contributors: Jose Luis Blanco-Claraco
+
 3.4.0 (2026-11-20)
 ------------------
 * Optional GNSS receiver bias state, for low-cost receivers.

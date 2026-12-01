@@ -2,6 +2,11 @@
 Changelog for package mola_state_estimation_simple
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Remove build compatibility code for mola_kernel < 3.2.0. (`#132 <https://github.com/MOLAorg/mola_state_estimation/issues/132>`_)
+* Contributors: Jose Luis Blanco-Claraco
+
 3.4.0 (2026-11-20)
 ------------------
 * Create IMU bias variables only once an IMU has been seen.
