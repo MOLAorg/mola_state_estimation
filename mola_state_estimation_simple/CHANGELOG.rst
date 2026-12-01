@@ -2,8 +2,8 @@
 Changelog for package mola_state_estimation_simple
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+3.5.0 (2026-12-01)
+------------------
 * Remove build compatibility code for mola_kernel < 3.2.0. (`#132 <https://github.com/MOLAorg/mola_state_estimation/issues/132>`_)
 * Contributors: Jose Luis Blanco-Claraco
 
