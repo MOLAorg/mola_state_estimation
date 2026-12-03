@@ -598,6 +598,20 @@ class Parameters
     /// mola::imu::ImuBiasTracker::Parameters (empty: its defaults).
     mrpt::containers::yaml imu_bias_tracker = mrpt::containers::yaml::Map();
 
+    /** If true and IMU preintegration is on, the biases it estimates for the
+     * preintegrated IMU (those of the newest solved keyframe, in its sensor
+     * frame) are offered to other modules as a mola::ImuBiasSource, e.g. to the
+     * LiDAR odometry front end for its de-skew and gravity alignment. For that
+     * IMU they replace the tracker estimates of `imu_bias_tracking`, which is
+     * not needed for this. The accelerometer bias is in the units of the
+     * readings (see imu_preintegration.accel_scale). Default off. */
+    bool imu_bias_from_preintegration = false;
+
+    /** The biases above are offered as measured (mola::ImuBias::last_update set)
+     * only once the preintegrated IMU has had bias states for this long [s];
+     * until then they are offered as a prior, which consumers do not apply. */
+    double imu_bias_from_preintegration_min_time = 5.0;
+
     /** IMU preintegration between consecutive keyframes: every kinematic link
      * whose interval is covered by raw readings gets an on-manifold
      * preintegration factor (gtsam::ImuFactor on the raw accelerometer and

@@ -82,7 +82,7 @@ Sliding-window factor-graph smoother on GTSAM's iSAM2
 | ROS 2 launches | `ros2-launchs/ros2-state-estimator.launch.py`, `ros2-fuse-two-odometries.launch.py`, `ros2-demo-simulated-sensors.launch.py` (+ `rviz2/state_estimation_demo.rviz`) |
 | MOLA-CLI launches | `mola-cli-launchs/state_estimator_ros2.yaml`, `demo_lidar_odom_plus_wheel_odom_fusion.yaml` |
 | CLI app | `apps/mola-navstate-cli.cpp` |
-| Unit tests (52) | `tests/test-*.cpp` |
+| Unit tests (55) | `tests/test-*.cpp` |
 | Integration tests | `test/integration/test_*.py` (real time; run serially) |
 
 Structure:
@@ -203,6 +203,15 @@ Sensor inputs:
   at rest. Updates are advertised from `spinOnce()` only (never from callers' threads). Gyro
   bias subtracted from fused angular velocities. Kept across `reset()`.
   `publish_imu_biases`: diagnostics `imu_bias_<label>_gyro_*` and hint counts.
+- `imu_bias_from_preintegration` (default off): the preintegrated IMU's biases (newest
+  solved `Z(k)`, sensor frame, accelerometer in reading units, marginal once per second of
+  data) are served as its `ImuBiasSource` estimate, as measured only after
+  `imu_bias_from_preintegration_min_time`; cleared by resets
+  (`share_preintegration_bias_locked()`).
+- `estimated_gravity_up(frame_id)` (kernel `MOLA_KERNEL_NAVSTATE_FILTER_HAS_GRAVITY_UP`): up axis
+  of `{enu}` from the solved `T_enu_to_map`, in `{map}` or an odometry frame, sigma from its
+  rotation marginal (cached 1 s); empty without preintegration bias states
+  (`test-imu-preintegration-shared-estimates`).
 
 Relative formulation (wheel odometry and every non-`{map}` `fuse_pose()` source):
 - One absolute factor on the source's first reading resolves

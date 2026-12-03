@@ -71,6 +71,7 @@
 #include <mola_gtsam_factors/imu_preintegration.h>
 #include <mola_gtsam_factors/mrpt_gtsam_compat.h>
 
+#include <Eigen/Eigenvalues>
 #include <deque>
 #include <regex>
 #include <set>
@@ -1396,6 +1397,14 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
         std::lock_guard<std::mutex> lck(lastGeorefConvergenceMutex_);
         lastGeorefConvergence_.reset();
     }
+#if defined(MOLA_SMOOTHER_HAS_IMU_BIAS_SOURCE)
+    {
+        // The preintegration biases start again from their priors with the graph:
+        auto lck = mrpt::lockHelper(imuBiasMutex_);
+        preintBias_.reset();
+    }
+#endif
+    enuTiltCov_ = {};
     if (fastPredictor_)
     {
         fastPredictor_->clear();
@@ -1989,6 +1998,13 @@ void StateEstimationSmoother::fuse_imu_locked(const mrpt::obs::CObservationIMU& 
                 3, mrpt::DEG2RAD(params_.imu_attitude_sigma_deg));
 
             state_.last_imu_attitude_stamp[imu.sensorLabel] = imu.timestamp;
+            if (attitudeLoggedLabels_.insert(imu.sensorLabel).second)
+            {
+                MRPT_LOG_INFO_FMT(
+                    "Fusing the attitude of IMU '%s' as absolute orientation factors (sigma %.2f "
+                    "deg); set imu_attitude_sigma_deg to 0 to ignore it.",
+                    imu.sensorLabel.c_str(), params_.imu_attitude_sigma_deg);
+            }
 
             if (params_.imu_attitude_yaw_bias_sigma_deg > 0)
             {
@@ -4376,7 +4392,8 @@ void StateEstimationSmoother::solve_locked()
     // The latest bias estimate is the linearization point of new links.
     if (params_.imu_preintegration.enabled)
     {
-        auto& g = *state_.gtsam;
+        auto&                        g = *state_.gtsam;
+        std::optional<frame_index_t> newestBiasKf;
         for (const auto& [kfIdx, kf] : state_.last_estimated_states)
         {
             if (!optValues.exists(Z(kfIdx)))
@@ -4388,6 +4405,7 @@ void StateEstimationSmoother::solve_locked()
             {
                 g.lastBias      = optValues.at<gtsam::imuBias::ConstantBias>(Z(kfIdx));
                 g.lastBiasStamp = ts;
+                newestBiasKf    = kfIdx;
             }
             for (size_t k = 0; k < g.extraGyros.size(); k++)
             {
@@ -4401,6 +4419,10 @@ void StateEstimationSmoother::solve_locked()
             }
         }
         update_gyro_history_bias_locked();
+        if (params_.imu_bias_from_preintegration && newestBiasKf)
+        {
+            share_preintegration_bias_locked(*newestBiasKf);
+        }
     }
 
     // Retrieve the latest estimate and save it into "state_.last_estimated_state":
@@ -6129,6 +6151,101 @@ std::optional<mrpt::poses::CPose3DPDFGaussian> StateEstimationSmoother::estimate
     return estimated_T_enu_to_map_locked();
 }
 
+#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_GRAVITY_UP)
+std::optional<mola::GravityUpEstimate> StateEstimationSmoother::estimated_gravity_up(
+    const std::string& frame_id) const
+{
+    auto lck = mrpt::lockHelper(stateMutex_);
+
+    // The tilt of T_enu_to_map is observed by preintegration (gravity along -z
+    // of {enu}), once leveled and with bias states solved. Gyroscope-only
+    // preintegration observes no gravity.
+    const auto& ip = params_.imu_preintegration;
+    if (!ip.enabled || ip.gyro_only || !state_.gtsam || !state_.gtsam->enuLevelDone ||
+        state_.gtsam->lastBiasStamp <= 0 || !state_.last_solved_T_enu_to_map.has_value() ||
+        state_.stamp2frame_index.empty())
+    {
+        return std::nullopt;
+    }
+
+    // T_enu_to_map takes {map} coordinates into {enu}, so the up axis of {enu}
+    // in {map} is its rotation transposed applied to +z:
+    const gtsam::Rot3 R_enu_map =
+        mrpt::gtsam_wrappers::toPose3(*state_.last_solved_T_enu_to_map).rotation();
+    const gtsam::Vector3 upMap = R_enu_map.unrotate(gtsam::Vector3(0, 0, 1));
+
+    const auto   newestStamp = state_.stamp2frame_index.getDirectMap().rbegin()->first;
+    const double tNewest     = key_stamp_seconds(newestStamp);
+
+    // The rotation block of the marginal of T_enu_to_map (gtsam Pose3 tangent:
+    // rotation first, in the {map} frame), refreshed at most once per second:
+    auto& cache = enuTiltCov_;
+    if (!cache.valid || tNewest < cache.stamp || tNewest - cache.stamp >= 1.0)
+    {
+        try
+        {
+            const gtsam::Matrix cov =
+                state_.gtsam->smoother->marginalCovariance(symbol_T_enu_to_map);
+            for (int r = 0; r < 3; r++)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    cache.cov(r, c) = cov(r, c);
+                }
+            }
+            cache.stamp = tNewest;
+            cache.valid = true;
+        }
+        catch (const std::exception& e)
+        {
+            MRPT_LOG_THROTTLE_WARN_STREAM(
+                10.0, "[estimated_gravity_up] Marginal of T_enu_to_map failed: " << e.what());
+        }
+    }
+    if (!cache.valid)
+    {
+        return std::nullopt;
+    }
+
+    // A rotation w of {map} moves up by w x up: only the components of w
+    // perpendicular to up tilt it.
+    Eigen::Matrix3d S;
+    S << 0, -upMap.z(), upMap.y(), upMap.z(), 0, -upMap.x(), -upMap.y(), upMap.x(), 0;
+    const Eigen::Matrix3d tiltCov = S * cache.cov.asEigen() * S.transpose();
+    const double          maxVar =
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d>(tiltCov).eigenvalues().maxCoeff();
+
+    gtsam::Vector3 up = upMap;
+    if (frame_id == params_.enu_frame_name)
+    {
+        up = gtsam::Vector3(0, 0, 1);
+    }
+    else if (frame_id != params_.reference_frame_name)
+    {
+        const auto it = state_.known_odom_frames.find_key(frame_id);
+        if (it == state_.known_odom_frames.getDirectMap().end())
+        {
+            return std::nullopt;
+        }
+        const auto itFrame = state_.last_estimated_frames.find(it->second);
+        if (itFrame == state_.last_estimated_frames.end())
+        {
+            return std::nullopt;
+        }
+        // T_map_to_odom is the pose of {odom} in {map}: p_map = T (+) p_odom.
+        const auto R_map_odom = itFrame->second.mean.getRotationMatrix().asEigen();
+        up                    = R_map_odom.transpose() * upMap;
+    }
+
+    mola::GravityUpEstimate g;
+    const double            n = up.norm();
+    g.up                      = {up.x() / n, up.y() / n, up.z() / n};
+    g.sigma                   = std::sqrt(std::max(0.0, maxVar));
+    g.timestamp               = newestStamp;
+    return g;
+}
+#endif
+
 std::optional<std::pair<double, double>> StateEstimationSmoother::estimated_imu_yaw_bias() const
 {
     std::lock_guard<std::mutex> lck(lastYawBiasMutex_);
@@ -6518,12 +6635,18 @@ void StateEstimationSmoother::publishEstimatedGeoreferencing()
 
 std::vector<std::string> StateEstimationSmoother::imu_bias_sensor_labels() const
 {
-    if (!params_.imu_bias_tracking)
+    auto                     lck = mrpt::lockHelper(imuBiasMutex_);
+    std::vector<std::string> labels;
+    if (params_.imu_bias_tracking)
     {
-        return {};
+        labels = imuBiasTracker_.sensor_labels();
     }
-    auto lck = mrpt::lockHelper(imuBiasMutex_);
-    return imuBiasTracker_.sensor_labels();
+    if (preintBias_ &&
+        std::find(labels.begin(), labels.end(), preintBias_->sensor_label) == labels.end())
+    {
+        labels.push_back(preintBias_->sensor_label);
+    }
+    return labels;
 }
 
 mola::ImuBias StateEstimationSmoother::to_imu_bias(
@@ -6548,12 +6671,29 @@ mola::ImuBias StateEstimationSmoother::to_imu_bias(
 std::optional<mola::ImuBias> StateEstimationSmoother::imu_bias_impl(
     const std::string& sensorLabel, const std::optional<mrpt::Clock::time_point>& t) const
 {
+    auto lck = mrpt::lockHelper(imuBiasMutex_);
+    // The preintegrated IMU: its biases from the solved graph, if offered.
+    if (preintBias_ && preintBias_->sensor_label == sensorLabel)
+    {
+        ImuBias b = *preintBias_;
+        if (t && *t >= b.timestamp)
+        {
+            // Random-walk propagation to the requested time:
+            const double dt = std::chrono::duration<double>(*t - b.timestamp).count();
+            for (int i = 0; i < 3; i++)
+            {
+                b.gyro_cov(i, i) += mrpt::square(b.gyro_random_walk) * dt;
+                b.acc_cov(i, i) += mrpt::square(b.acc_random_walk) * dt;
+            }
+            b.timestamp = *t;
+        }
+        return b;
+    }
     if (!params_.imu_bias_tracking)
     {
         return std::nullopt;
     }
-    auto       lck = mrpt::lockHelper(imuBiasMutex_);
-    const auto e   = imuBiasTracker_.estimate(sensorLabel);
+    const auto e = imuBiasTracker_.estimate(sensorLabel);
     if (!e)
     {
         return std::nullopt;
@@ -6586,7 +6726,11 @@ void StateEstimationSmoother::advertise_imu_biases()
         auto lck = mrpt::lockHelper(imuBiasMutex_);
         for (const auto& label : imuBiasUpdatedLabels_)
         {
-            if (const auto e = imuBiasTracker_.estimate(label); e)
+            if (preintBias_ && preintBias_->sensor_label == label)
+            {
+                biases.push_back(*preintBias_);
+            }
+            else if (const auto e = imuBiasTracker_.estimate(label); e)
             {
                 biases.push_back(to_imu_bias(label, *e));
             }
@@ -6737,8 +6881,102 @@ void StateEstimationSmoother::publish_imu_bias_diagnostics()
     }
 }
 
+void StateEstimationSmoother::share_preintegration_bias_locked(const size_t newestBiasKf)
+{
+    // stateMutex_ is held; imuBiasMutex_ is a leaf, taken only below.
+    const auto& g  = *state_.gtsam;
+    const auto& ip = params_.imu_preintegration;
+    if (g.rawImuLabel.empty() || accScale_ <= 0)
+    {
+        return;  // no IMU yet, or its units still unknown
+    }
+    const auto   kf    = static_cast<frame_index_t>(newestBiasKf);
+    const auto   stamp = state_.stamp2frame_index.inverse(kf);
+    const double t     = key_stamp_seconds(stamp);
+
+    // The marginal covariance costs a query of the Bayes tree: at most once per
+    // second of data. Until the first one, the priors stand for it.
+    bool needCov = false;
+    {
+        auto lck = mrpt::lockHelper(imuBiasMutex_);
+        needCov  = !preintBias_ || preintBias_->sensor_label != g.rawImuLabel ||
+                  preintBiasCovStamp_ < 0 || t < preintBiasCovStamp_ ||
+                  t - preintBiasCovStamp_ >= 1.0;
+    }
+    std::optional<gtsam::Matrix> cov;
+    if (needCov)
+    {
+        try
+        {
+            cov = g.smoother->marginalCovariance(Z(kf));
+        }
+        catch (const std::exception& e)
+        {
+            MRPT_LOG_THROTTLE_WARN_STREAM(
+                10.0, "[imu_bias_from_preintegration] Marginal of the bias failed: " << e.what());
+        }
+    }
+
+    // Accelerometer bias back into the units of the readings:
+    const double accScale = accScale_;
+
+    auto lck = mrpt::lockHelper(imuBiasMutex_);
+    if (!preintBias_ || preintBias_->sensor_label != g.rawImuLabel)
+    {
+        preintBias_.emplace();
+        preintBias_->sensor_label = g.rawImuLabel;
+        preintBias_->gyro_cov.setDiagonal(mrpt::square(ip.initial_gyro_bias_sigma));
+        preintBias_->acc_cov.setDiagonal(mrpt::square(ip.initial_accel_bias_sigma / accScale));
+        preintBiasFirstStamp_ = t;
+        preintBiasCovStamp_   = -1;
+        MRPT_LOG_INFO_STREAM(
+            "[imu_bias_from_preintegration] Offering the preintegration biases of IMU '"
+            << g.rawImuLabel << "' to other modules, as measured after "
+            << params_.imu_bias_from_preintegration_min_time << " s");
+    }
+    auto&       b      = *preintBias_;
+    const auto& gyro   = g.lastBias.gyroscope();
+    const auto& acc    = g.lastBias.accelerometer();
+    b.gyro             = {gyro.x(), gyro.y(), gyro.z()};
+    b.acc              = {acc.x() / accScale, acc.y() / accScale, acc.z() / accScale};
+    b.gyro_random_walk = ip.gyro_bias_random_walk;
+    b.acc_random_walk  = ip.accel_bias_random_walk / accScale;
+    b.timestamp        = stamp;
+    if (cov && cov->rows() == 6 && cov->cols() == 6)
+    {
+        // gtsam::imuBias::ConstantBias tangent order: accelerometer, gyroscope.
+        for (int r = 0; r < 3; r++)
+        {
+            for (int c = 0; c < 3; c++)
+            {
+                b.acc_cov(r, c)  = (*cov)(r, c) / mrpt::square(accScale);
+                b.gyro_cov(r, c) = (*cov)(3 + r, 3 + c);
+            }
+        }
+        preintBiasCovStamp_ = t;
+    }
+    const bool wasMeasured = b.last_update.has_value();
+    if (t - preintBiasFirstStamp_ >= params_.imu_bias_from_preintegration_min_time)
+    {
+        b.last_update = stamp;
+        if (!wasMeasured)
+        {
+            MRPT_LOG_INFO_FMT(
+                "[imu_bias_from_preintegration] IMU '%s' biases now offered as measured: gyro "
+                "[%.4f %.4f %.4f] deg/s, acc [%.4f %.4f %.4f] (sigma %.4f deg/s, %.4f)",
+                b.sensor_label.c_str(), mrpt::RAD2DEG(b.gyro.x), mrpt::RAD2DEG(b.gyro.y),
+                mrpt::RAD2DEG(b.gyro.z), b.acc.x, b.acc.y, b.acc.z,
+                mrpt::RAD2DEG(
+                    std::sqrt(std::max({b.gyro_cov(0, 0), b.gyro_cov(1, 1), b.gyro_cov(2, 2)}))),
+                std::sqrt(std::max({b.acc_cov(0, 0), b.acc_cov(1, 1), b.acc_cov(2, 2)})));
+        }
+    }
+    imuBiasUpdatedLabels_.insert(b.sensor_label);
+}
+
 #else  // no ImuBiasSource: tracking disabled
 
+void StateEstimationSmoother::share_preintegration_bias_locked(const size_t) {}
 void StateEstimationSmoother::imu_bias_add_reading(const mrpt::obs::CObservationIMU&) {}
 void StateEstimationSmoother::imu_bias_add_pose(
     const mrpt::Clock::time_point&, const mrpt::poses::CPose3D&, const std::string&)

@@ -358,6 +358,10 @@ params:
     standstill_window: 1.0  # [s]
     # [s] how long readings wait for odometry hints: hint period plus odometry latency
     max_hint_latency: 1.0
+  # Offer the IMU biases estimated by preintegration (below) to other modules
+  # (mola::ImuBiasSource), once its bias states have existed for the given time [s]:
+  imu_bias_from_preintegration: ${MOLA_NAVSTATE_SHARE_PREINT_BIASES|false}
+  imu_bias_from_preintegration_min_time: ${MOLA_NAVSTATE_SHARE_PREINT_BIASES_MIN_TIME|5.0}
 
   # IMU preintegration between consecutive keyframes (gtsam::ImuFactor on the raw
   # readings), with gyroscope and accelerometer biases as states. Gravity is along -z

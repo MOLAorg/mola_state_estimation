@@ -127,6 +127,9 @@ void Parameters::loadFrom(const mrpt::containers::yaml& cfg)
     MCP_LOAD_OPT(cfg, imu_bias_hint_max_speed);
     MCP_LOAD_OPT(cfg, imu_bias_hint_max_angular_speed_deg);
     MCP_LOAD_OPT(cfg, imu_bias_hint_min_period);
+    MCP_LOAD_OPT(cfg, imu_bias_from_preintegration);
+    MCP_LOAD_OPT(cfg, imu_bias_from_preintegration_min_time);
+    ASSERT_GE_(imu_bias_from_preintegration_min_time, 0.0);
     if (cfg.has("imu_bias_tracker"))
     {
         const mrpt::containers::yaml sub = cfg["imu_bias_tracker"];
