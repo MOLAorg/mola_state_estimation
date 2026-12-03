@@ -90,6 +90,8 @@
 #include "extrapolation.h"
 
 // std:
+#include <unistd.h>
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -313,6 +315,84 @@ void navstate_dump_row(
     for (int i = 0; i < 6; i++)
     {
         (*st) << "," << ns.pose.cov_inv(i, i);
+    }
+    (*st) << "\n";
+    st->flush();
+}
+
+// Debug instrumentation: splits the covariance of each frame-local prediction
+// (the one estimated_navstate() serves in an odometry source's own frame) into
+// the anchor's covariance transported through the extrapolation (for a LiDAR
+// odometry source, its registration covariance) and the covariance of the
+// extrapolated increment. Both enter linearly, so the two parts add up to the
+// total before the optional flat floor. Disabled unless
+// MOLA_NAVSTATE_PRED_SPLIT_DUMP is set to a path ("%p" in it is replaced by the process id).
+std::ofstream* prediction_split_dump_stream()
+{
+    static std::unique_ptr<std::ofstream> s_stream = []() -> std::unique_ptr<std::ofstream>
+    {
+        std::string path = mrpt::get_env<std::string>("MOLA_NAVSTATE_PRED_SPLIT_DUMP");
+        if (path.empty())
+        {
+            return nullptr;
+        }
+        // "%p" becomes the process id, so concurrent runs can share one setting:
+        if (const auto pos = path.find("%p"); pos != std::string::npos)
+        {
+            path.replace(pos, 2, std::to_string(::getpid()));
+        }
+        auto st = std::make_unique<std::ofstream>(path, std::ios::out | std::ios::trunc);
+        if (!st->is_open())
+        {
+            return nullptr;
+        }
+        // Covariances in [x y z yaw pitch roll], upper triangle row by row.
+        (*st) << "tim,dt,from_residuals,res_count,vr_vx,vr_vy,vr_vz,vr_wx,vr_wy,vr_wz";
+        for (const char* m : {"anchor", "transported", "increment", "total"})
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                for (int j = i; j < 6; j++)
+                {
+                    (*st) << "," << m << "_" << i << j;
+                }
+            }
+        }
+        (*st) << "\n";
+        return st;
+    }();
+    return s_stream.get();
+}
+
+void prediction_split_dump_row(
+    const mrpt::Clock::time_point& timestamp, double dt, bool fromResiduals, size_t residualCount,
+    const std::array<double, 6>& varRate, const mrpt::math::CMatrixDouble66& anchorCov,
+    const mrpt::math::CMatrixDouble66& transportedCov,
+    const mrpt::math::CMatrixDouble66& incrementCov, const mrpt::math::CMatrixDouble66& totalCov)
+{
+    std::ofstream* st = prediction_split_dump_stream();
+    if (!st)
+    {
+        return;
+    }
+    static std::mutex           s_dumpMutex;
+    std::lock_guard<std::mutex> lck(s_dumpMutex);
+
+    (*st) << mrpt::format("%.6f", mrpt::Clock::toDouble(timestamp)) << "," << dt << ","
+          << (fromResiduals ? 1 : 0) << "," << residualCount;
+    for (const double v : varRate)
+    {
+        (*st) << "," << v;
+    }
+    for (const auto* m : {&anchorCov, &transportedCov, &incrementCov, &totalCov})
+    {
+        for (int i = 0; i < 6; i++)
+        {
+            for (int j = i; j < 6; j++)
+            {
+                (*st) << "," << (*m)(i, j);
+            }
+        }
     }
     (*st) << "\n";
     st->flush();
@@ -3141,6 +3221,33 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
         {
             rawPdf = extrapolate_pose_pdf(
                 params_, rawAnchor.pose, ret.twist, anchorTwistCov, dtPred, true, gyroR);
+        }
+        if (prediction_split_dump_stream())
+        {
+            // The same extrapolation twice, with one of its two input
+            // covariances zeroed at a time:
+            const bool fromResiduals = params_.predict_covariance_from_residuals &&
+                                       itRes != state_.prediction_residuals.end() &&
+                                       itRes->second.count >= MIN_PREDICTION_RESIDUALS;
+            const mrpt::math::CMatrixDouble66 incrTwistCov =
+                fromResiduals ? twist_cov_from_residuals(itRes->second.varRate) : anchorTwistCov;
+            const auto transported = extrapolate_pose_pdf(
+                params_, rawAnchor.pose, ret.twist, mrpt::math::CMatrixDouble66::Zero(), dtPred,
+                false, gyroR);
+            const mrpt::poses::CPose3DPDFGaussian zeroCovAnchor(
+                rawAnchor.pose.mean, mrpt::math::CMatrixDouble66::Zero());
+            const auto increment = extrapolate_pose_pdf(
+                params_, zeroCovAnchor, ret.twist, incrTwistCov, dtPred, !fromResiduals, gyroR);
+            std::array<double, 6> varRate{};
+            size_t                resCount = 0;
+            if (itRes != state_.prediction_residuals.end())
+            {
+                varRate  = itRes->second.varRate;
+                resCount = itRes->second.count;
+            }
+            prediction_split_dump_row(
+                timestamp, dtPred, fromResiduals, resCount, varRate, rawAnchor.pose.cov,
+                transported.cov, increment.cov, rawPdf.cov);
         }
         apply_pose_sigma_floor(params_, rawPdf);
         ret.pose.copyFrom(rawPdf);

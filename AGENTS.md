@@ -409,6 +409,9 @@ Set `async_backend: false` for offline, reproducible runs
 
 - `MOLA_NAVSTATE_DUMP=<file>` (both estimators): one CSV row per
   `estimated_navstate()` result (pose, twist, covariance, information, `dt`).
+- `MOLA_NAVSTATE_PRED_SPLIT_DUMP=<file>` (smoother, `%p` = process id): per
+  frame-local prediction, its covariance split into the transported anchor
+  (registration) part and the extrapolated-increment part.
 - `NAVSTATE_PRINT_FG`, `NAVSTATE_PRINT_FG_ERRORS` (+
   `NAVSTATE_PRINT_FG_ERRORS_THRESHOLD`): print the smoother graph / its
   largest factor errors.
