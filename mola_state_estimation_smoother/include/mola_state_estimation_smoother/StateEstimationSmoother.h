@@ -763,7 +763,8 @@ class StateEstimationSmoother : public mola::NavStateFilter,
 
     /// The preintegrated IMU's biases (imu_bias_from_preintegration), under imuBiasMutex_.
     std::optional<ImuBias> preintBias_;
-    /// Stamp [s] of the first keyframe with a bias state, and of the last marginal.
+    /// Stamp [s] of the first solved keyframe with a bias state, and of the last
+    /// marginal query (successful or not).
     double preintBiasFirstStamp_ = -1;
     double preintBiasCovStamp_   = -1;
 #endif

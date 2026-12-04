@@ -608,8 +608,9 @@ class Parameters
     bool imu_bias_from_preintegration = true;
 
     /** The biases above are offered as measured (mola::ImuBias::last_update set)
-     * only once the preintegrated IMU has had bias states for this long [s];
-     * until then they are offered as a prior, which consumers do not apply. */
+     * only once this long [s] has passed since the first solved bias state of
+     * the preintegrated IMU (its first solve after a start or reset); until then
+     * they are offered as a prior, which consumers do not apply. */
     double imu_bias_from_preintegration_min_time = 5.0;
 
     /** IMU preintegration between consecutive keyframes: every kinematic link

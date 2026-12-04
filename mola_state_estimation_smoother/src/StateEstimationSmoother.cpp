@@ -6809,7 +6809,8 @@ void StateEstimationSmoother::share_preintegration_bias_locked(const size_t newe
     const double t     = key_stamp_seconds(stamp);
 
     // The marginal covariance costs a query of the Bayes tree: at most once per
-    // second of data. Until the first one, the priors stand for it.
+    // second of data, even if it fails. Until the first success, the priors
+    // stand for it; after a failure, the last one does.
     bool needCov = false;
     {
         auto lck = mrpt::lockHelper(imuBiasMutex_);
@@ -6842,7 +6843,6 @@ void StateEstimationSmoother::share_preintegration_bias_locked(const size_t newe
         preintBias_->gyro_cov.setDiagonal(mrpt::square(ip.initial_gyro_bias_sigma));
         preintBias_->acc_cov.setDiagonal(mrpt::square(ip.initial_accel_bias_sigma / accScale));
         preintBiasFirstStamp_ = t;
-        preintBiasCovStamp_   = -1;
         MRPT_LOG_INFO_STREAM(
             "[imu_bias_from_preintegration] Offering the preintegration biases of IMU '"
             << g.rawImuLabel << "' to other modules, as measured after "
@@ -6856,6 +6856,10 @@ void StateEstimationSmoother::share_preintegration_bias_locked(const size_t newe
     b.gyro_random_walk = ip.gyro_bias_random_walk;
     b.acc_random_walk  = ip.accel_bias_random_walk / accScale;
     b.timestamp        = stamp;
+    if (needCov)
+    {
+        preintBiasCovStamp_ = t;
+    }
     if (cov && cov->rows() == 6 && cov->cols() == 6)
     {
         // gtsam::imuBias::ConstantBias tangent order: accelerometer, gyroscope.
@@ -6867,7 +6871,6 @@ void StateEstimationSmoother::share_preintegration_bias_locked(const size_t newe
                 b.gyro_cov(r, c) = (*cov)(3 + r, 3 + c);
             }
         }
-        preintBiasCovStamp_ = t;
     }
     const bool wasMeasured = b.last_update.has_value();
     if (t - preintBiasFirstStamp_ >= params_.imu_bias_from_preintegration_min_time)
