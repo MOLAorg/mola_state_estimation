@@ -760,6 +760,13 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     void                  queue_imu_bias_updates_locked(const std::vector<std::string>& labels);
     /// A motion hint to the tracker, counted (imuBiasMutex_ held).
     void imu_bias_add_hint_locked(double t, bool isStatic);
+
+    /// The preintegrated IMU's biases (imu_bias_from_preintegration), under imuBiasMutex_.
+    std::optional<ImuBias> preintBias_;
+    /// Stamp [s] of the first solved keyframe with a bias state, and of the last
+    /// marginal query (successful or not).
+    double preintBiasFirstStamp_ = -1;
+    double preintBiasCovStamp_   = -1;
 #endif
     std::atomic_size_t imuBiasHintsStatic_{0};
     std::atomic_size_t imuBiasHintsMoving_{0};
@@ -845,6 +852,10 @@ class StateEstimationSmoother : public mola::NavStateFilter,
 
     /// The gyroscope bias of the first preintegrated IMU, to gyroHistory_.
     void update_gyro_history_bias_locked();
+
+    /// Offers the preintegration biases of the newest solved keyframe as a
+    /// mola::ImuBiasSource (Parameters::imu_bias_from_preintegration).
+    void share_preintegration_bias_locked(size_t newestBiasKf);
 
     /// Builds an immutable Snapshot of the current solution (newest keyframe
     /// anchor + frame transforms + georef). Assumes stateMutex_ is held.
