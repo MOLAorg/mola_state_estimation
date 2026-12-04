@@ -1097,6 +1097,11 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     void attach_imu_factors_locked();
     void attach_extra_gyro_factors_locked();
 
+    /// Whether a solve has something to add: queued factors, values, links or
+    /// removals, or an IMU link whose readings now cover it (attached by the
+    /// next solve, with the same conditions as attach_imu_factors_locked()).
+    [[nodiscard]] bool has_pending_updates_locked() const;
+
     void remove_kinematic_factor_between(const frame_index_t from, const frame_index_t to);
 
     /// Gets the latest state of a pose wrt the reference frame ("map")
