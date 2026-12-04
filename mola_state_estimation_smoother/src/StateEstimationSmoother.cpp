@@ -346,6 +346,8 @@ std::ofstream* prediction_split_dump_stream()
         {
             return nullptr;
         }
+        // Enough digits for the parts to add up to the total in the file too:
+        st->precision(12);
         // Covariances in [x y z yaw pitch roll], upper triangle row by row.
         (*st) << "tim,frame,dt,from_residuals,res_count,vr_vx,vr_vy,vr_vz,vr_wx,vr_wy,vr_wz";
         for (const char* m : {"anchor", "transported", "increment", "total"})
