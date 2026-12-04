@@ -6832,6 +6832,8 @@ void StateEstimationSmoother::share_preintegration_bias_locked(const size_t newe
         }
     }
 
+    const bool freshCov = cov && cov->rows() == 6 && cov->cols() == 6;
+
     // Accelerometer bias back into the units of the readings:
     const double accScale = accScale_;
 
@@ -6855,12 +6857,23 @@ void StateEstimationSmoother::share_preintegration_bias_locked(const size_t newe
     b.acc              = {acc.x() / accScale, acc.y() / accScale, acc.z() / accScale};
     b.gyro_random_walk = ip.gyro_bias_random_walk;
     b.acc_random_walk  = ip.accel_bias_random_walk / accScale;
-    b.timestamp        = stamp;
+    if (!freshCov && b.timestamp != mrpt::Clock::time_point() && stamp > b.timestamp)
+    {
+        // Without a new marginal, the served one grows by the random walk up to
+        // the new stamp, as imu_bias_impl() does for later query times:
+        const double dt = std::chrono::duration<double>(stamp - b.timestamp).count();
+        for (int i = 0; i < 3; i++)
+        {
+            b.gyro_cov(i, i) += mrpt::square(b.gyro_random_walk) * dt;
+            b.acc_cov(i, i) += mrpt::square(b.acc_random_walk) * dt;
+        }
+    }
+    b.timestamp = stamp;
     if (needCov)
     {
         preintBiasCovStamp_ = t;
     }
-    if (cov && cov->rows() == 6 && cov->cols() == 6)
+    if (freshCov)
     {
         // gtsam::imuBias::ConstantBias tangent order: accelerometer, gyroscope.
         for (int r = 0; r < 3; r++)
