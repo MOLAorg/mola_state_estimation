@@ -15,8 +15,9 @@
 /**
  * @file   test-prediction-split-dump.cpp
  * @brief  The optional prediction covariance split dump writes one row per
- *         frame-local prediction, and its carried-anchor and increment parts
- *         add up to the total.
+ *         frame-local prediction, with the synchronous and the asynchronous
+ *         backends, and its carried-anchor and increment parts add up to the
+ *         total.
  * @author Jose Luis Blanco Claraco
  */
 
@@ -26,6 +27,7 @@
 #include <mrpt/poses/CPose3D.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -34,6 +36,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -62,7 +65,7 @@ params:
     sigma_twist_from_consecutive_poses_linear: 1.0
     sigma_twist_from_consecutive_poses_angular: 1.0
     estimate_geo_reference: false
-    async_backend: false
+    async_backend: ASYNC
     predict_twist_filter_enabled: true
     predict_twist_filter_time_const: 0.3
     predict_covariance_from_residuals: true
@@ -81,17 +84,16 @@ std::vector<std::string> split_csv(const std::string& line)
     return out;
 }
 
-void test_prediction_split_dump()
+// Feeds a constant-velocity odometry source, asking for the frame-local
+// prediction before each reading as a front end does. Returns how many
+// predictions were served.
+size_t run(const bool asyncBackend)
 {
-    const auto dumpFile =
-        (std::filesystem::temp_directory_path() / "mola-test-prediction-split-%p.csv").string();
-    // Read once, at the first prediction:
-    ::setenv("MOLA_NAVSTATE_PRED_SPLIT_DUMP", dumpFile.c_str(), 1);
-
     mola::state_estimation_smoother::StateEstimationSmoother est;
     {
-        auto cfg = mrpt::containers::yaml::FromText(CONFIG);
-        est.initialize(cfg);
+        std::string cfgText = CONFIG;
+        cfgText.replace(cfgText.find("ASYNC"), 5, asyncBackend ? "true" : "false");
+        est.initialize(mrpt::containers::yaml::FromText(cfgText));
     }
     {
         auto cov = mrpt::math::CMatrixDouble66::Identity();
@@ -114,7 +116,37 @@ void test_prediction_split_dump()
         odo.mean = mrpt::poses::CPose3D::FromXYZYawPitchRoll(V * t, 0, 0, 0, 0, 0);
         odo.cov.setDiagonal(mrpt::square(0.02));
         est.fuse_pose(mrpt::Clock::fromDouble(t), odo, ODOM);
+        if (asyncBackend)
+        {
+            // Let the backend publish snapshots now and then:
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
     }
+    if (asyncBackend)
+    {
+        // Wait until the predictor serves a frame-local prediction:
+        const auto tq = mrpt::Clock::fromDouble(T * static_cast<double>(NUM_STEPS));
+        for (int iter = 0; iter < 800; iter++)
+        {
+            if (est.estimated_navstate(tq, ODOM).has_value())
+            {
+                predictions++;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+    return predictions;
+}
+
+void test_prediction_split_dump()
+{
+    const auto dumpFile =
+        (std::filesystem::temp_directory_path() / "mola-test-prediction-split-%p.csv").string();
+    // Read once, at the first prediction:
+    ::setenv("MOLA_NAVSTATE_PRED_SPLIT_DUMP", dumpFile.c_str(), 1);
+
+    const size_t syncPredictions  = run(false);
+    const size_t asyncPredictions = run(true);
 
     std::string path = dumpFile;
     path.replace(path.find("%p"), 2, std::to_string(::getpid()));
@@ -133,7 +165,8 @@ void test_prediction_split_dump()
     ASSERT_EQUAL_(header.at(1), std::string("frame"));
     ASSERT_EQUAL_(header.size(), 11U + 4U * 21U);
 
-    size_t      rows = 0;
+    size_t      syncRows  = 0;
+    size_t      asyncRows = 0;
     std::string line;
     while (std::getline(f, line))
     {
@@ -149,16 +182,27 @@ void test_prediction_split_dump()
             const double      c  = std::stod(v.at(col.at("total_" + ij)));
             ASSERT_NEAR_(a + b, c, 1e-9 * std::abs(c) + 1e-15);
         }
-        rows++;
+        // The asynchronous predictor does not know the residual count:
+        if (std::stol(v.at(col.at("res_count"))) < 0)
+        {
+            asyncRows++;
+        }
+        else
+        {
+            syncRows++;
+        }
     }
     std::filesystem::remove(path);
 
     if (VERBOSE)
     {
-        std::cout << "predictions=" << predictions << " rows=" << rows << "\n";
+        std::cout << "sync: predictions=" << syncPredictions << " rows=" << syncRows
+                  << "; async: predictions=" << asyncPredictions << " rows=" << asyncRows << "\n";
     }
-    ASSERT_GT_(rows, 0U);
-    ASSERT_EQUAL_(rows, predictions);
+    ASSERT_GT_(syncRows, 0U);
+    ASSERT_EQUAL_(syncRows, syncPredictions);
+    ASSERT_GT_(asyncRows, 0U);
+    ASSERT_LE_(asyncRows, asyncPredictions);
 }
 
 }  // namespace

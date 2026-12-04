@@ -55,12 +55,14 @@ mola_add_library(
     src/FastPredictor.cpp
     src/NewestLastFixedLagSmoother.cpp
     src/pose_pdf_to_string_with_sigmas.cpp
+    src/prediction_split_dump.cpp
     src/register.cpp
     src/Snapshot.h
     src/FastPredictor.h
     src/GyroHistory.h
     src/NewestLastFixedLagSmoother.h
     src/extrapolation.h
+    src/prediction_split_dump.h
     include/mola_state_estimation_smoother/Parameters.h
     include/mola_state_estimation_smoother/StateEstimationSmoother.h
     include/mola_state_estimation_smoother/pose_pdf_to_string_with_sigmas.h
