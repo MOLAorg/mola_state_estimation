@@ -347,7 +347,7 @@ std::ofstream* prediction_split_dump_stream()
             return nullptr;
         }
         // Covariances in [x y z yaw pitch roll], upper triangle row by row.
-        (*st) << "tim,dt,from_residuals,res_count,vr_vx,vr_vy,vr_vz,vr_wx,vr_wy,vr_wz";
+        (*st) << "tim,frame,dt,from_residuals,res_count,vr_vx,vr_vy,vr_vz,vr_wx,vr_wy,vr_wz";
         for (const char* m : {"anchor", "transported", "increment", "total"})
         {
             for (int i = 0; i < 6; i++)
@@ -365,9 +365,9 @@ std::ofstream* prediction_split_dump_stream()
 }
 
 void prediction_split_dump_row(
-    const mrpt::Clock::time_point& timestamp, double dt, bool fromResiduals, size_t residualCount,
-    const std::array<double, 6>& varRate, const mrpt::math::CMatrixDouble66& anchorCov,
-    const mrpt::math::CMatrixDouble66& transportedCov,
+    const mrpt::Clock::time_point& timestamp, const std::string& frameId, double dt,
+    bool fromResiduals, size_t residualCount, const std::array<double, 6>& varRate,
+    const mrpt::math::CMatrixDouble66& anchorCov, const mrpt::math::CMatrixDouble66& transportedCov,
     const mrpt::math::CMatrixDouble66& incrementCov, const mrpt::math::CMatrixDouble66& totalCov)
 {
     std::ofstream* st = prediction_split_dump_stream();
@@ -378,8 +378,20 @@ void prediction_split_dump_row(
     static std::mutex           s_dumpMutex;
     std::lock_guard<std::mutex> lck(s_dumpMutex);
 
-    (*st) << mrpt::format("%.6f", mrpt::Clock::toDouble(timestamp)) << "," << dt << ","
-          << (fromResiduals ? 1 : 0) << "," << residualCount;
+    // The frame, quoted (CSV) with any inner quote doubled:
+    std::string frameField = "\"";
+    for (const char c : frameId)
+    {
+        frameField += c;
+        if (c == '"')
+        {
+            frameField += '"';
+        }
+    }
+    frameField += '"';
+
+    (*st) << mrpt::format("%.6f", mrpt::Clock::toDouble(timestamp)) << "," << frameField << ","
+          << dt << "," << (fromResiduals ? 1 : 0) << "," << residualCount;
     for (const double v : varRate)
     {
         (*st) << "," << v;
@@ -3246,7 +3258,7 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
                 resCount = itRes->second.count;
             }
             prediction_split_dump_row(
-                timestamp, dtPred, fromResiduals, resCount, varRate, rawAnchor.pose.cov,
+                timestamp, frame_id, dtPred, fromResiduals, resCount, varRate, rawAnchor.pose.cov,
                 transported.cov, increment.cov, rawPdf.cov);
         }
         apply_pose_sigma_floor(params_, rawPdf);
