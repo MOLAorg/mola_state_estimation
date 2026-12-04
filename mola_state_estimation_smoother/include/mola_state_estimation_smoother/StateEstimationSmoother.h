@@ -307,8 +307,10 @@ class StateEstimationSmoother : public mola::NavStateFilter,
      *  Returns the smoothed trajectory: each keyframe's pose as it was when it
      *  left the sliding window, i.e. after every measurement the window could
      *  bring to bear on it, plus the keyframes still inside the window at their
-     *  current value. This is a different quantity from estimated_navstate(),
-     *  which anchors on the newest keyframe and extrapolates: the newest state
+     *  current value, after solving whatever is still pending (e.g. the last
+     *  poses of an offline run, fused after its last query). This is a
+     *  different quantity from estimated_navstate(), which anchors on the
+     *  newest keyframe and extrapolates: the newest state
      *  is the least optimized one, the oldest is the most.
      *
      *  Only keyframes holding a pose or odometry observation are returned:

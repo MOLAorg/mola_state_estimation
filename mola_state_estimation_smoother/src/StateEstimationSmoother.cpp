@@ -3193,6 +3193,17 @@ std::optional<mrpt::poses::CPose3DInterpolator> StateEstimationSmoother::estimat
     }
     auto lck = mrpt::lockHelper(stateMutex_);
 
+    // Solve whatever is still pending first. A keyframe created after the last
+    // solve holds its neighbor's value until one runs: e.g. the last pose of an
+    // offline run, fused after the front end's last query, would otherwise be
+    // served as a copy of the previous one.
+    const auto& gi = *state_.gtsam;
+    if (!gi.newFactors.empty() || !gi.newValues.empty() || !gi.pendingKinematic.empty() ||
+        !gi.factorsToRemove.empty())
+    {
+        process_pending_gtsam_updates_locked();
+    }
+
     // The stored poses are keyframe poses in the reference frame. For an
     // odometry frame they are converted with the LATEST estimate of
     // T_frame_wrt_map, held constant over the whole trajectory: exact while the
