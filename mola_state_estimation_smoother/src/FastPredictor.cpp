@@ -29,6 +29,7 @@
 #include <cmath>
 
 #include "extrapolation.h"
+#include "prediction_split_dump.h"
 
 namespace mola::state_estimation_smoother
 {
@@ -222,7 +223,9 @@ std::optional<NavState> FastPredictor::predict(
             mrpt::Clock::toDouble(t_query));
         mrpt::poses::CPose3DPDFGaussian rawPdf;
         const auto                      itRes = snap->predictionVarRate.find(itRaw->first);
-        if (params.predict_covariance_from_residuals && itRes != snap->predictionVarRate.end())
+        const bool                      fromResiduals =
+            params.predict_covariance_from_residuals && itRes != snap->predictionVarRate.end();
+        if (fromResiduals)
         {
             rawPdf = extrapolate_pose_pdf(
                 params, rawAnchor.pose, ret.twist, twist_cov_from_residuals(itRes->second), dtPred,
@@ -232,6 +235,20 @@ std::optional<NavState> FastPredictor::predict(
         {
             rawPdf = extrapolate_pose_pdf(
                 params, rawAnchor.pose, ret.twist, anchorTwistCov, dtPred, true, gyroR);
+        }
+        if (prediction_split_dump_enabled())
+        {
+            // Same snapshot and inputs as the prediction; the snapshot keeps the
+            // residual rates but not their count.
+            std::array<double, 6> varRate{};
+            if (itRes != snap->predictionVarRate.end())
+            {
+                varRate = itRes->second;
+            }
+            prediction_split_dump(
+                params, t_query, frame_id, rawAnchor.pose, ret.twist,
+                fromResiduals ? twist_cov_from_residuals(varRate) : anchorTwistCov, fromResiduals,
+                -1, varRate, dtPred, gyroR, rawPdf.cov);
         }
         apply_pose_sigma_floor(params, rawPdf);
         ret.pose.copyFrom(rawPdf);

@@ -88,6 +88,7 @@
 #include "NewestLastFixedLagSmoother.h"
 #include "Snapshot.h"
 #include "extrapolation.h"
+#include "prediction_split_dump.h"
 
 // std:
 #include <algorithm>
@@ -3141,6 +3142,23 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
         {
             rawPdf = extrapolate_pose_pdf(
                 params_, rawAnchor.pose, ret.twist, anchorTwistCov, dtPred, true, gyroR);
+        }
+        if (prediction_split_dump_enabled())
+        {
+            const bool fromResiduals = params_.predict_covariance_from_residuals &&
+                                       itRes != state_.prediction_residuals.end() &&
+                                       itRes->second.count >= MIN_PREDICTION_RESIDUALS;
+            std::array<double, 6> varRate{};
+            long                  resCount = 0;
+            if (itRes != state_.prediction_residuals.end())
+            {
+                varRate  = itRes->second.varRate;
+                resCount = static_cast<long>(itRes->second.count);
+            }
+            prediction_split_dump(
+                params_, timestamp, frame_id, rawAnchor.pose, ret.twist,
+                fromResiduals ? twist_cov_from_residuals(varRate) : anchorTwistCov, fromResiduals,
+                resCount, varRate, dtPred, gyroR, rawPdf.cov);
         }
         apply_pose_sigma_floor(params_, rawPdf);
         ret.pose.copyFrom(rawPdf);
