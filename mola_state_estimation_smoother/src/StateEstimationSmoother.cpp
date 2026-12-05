@@ -223,7 +223,7 @@ constexpr double ACC_NORM_MIN_FOR_SI_UNITS = 3.0;
 // accelerometer, when imu_preintegration.accel_scale is automatic.
 constexpr double ACC_UNITS_DETECTION_PERIOD = 0.5;  // [s]
 
-// Gyroscope readings kept beyond the longest extrapolation they may serve [s].
+// Gyroscope readings kept beyond the longest interval they may serve [s].
 constexpr double GYRO_HISTORY_MARGIN = 1.0;
 
 void enforce_planar_pose(mrpt::poses::CPose3D& p)
@@ -881,9 +881,12 @@ void StateEstimationSmoother::initialize(const mrpt::containers::yaml& cfg)
     }
 
     gyroHistory_->clear();
-    // Readings kept: longer than any extrapolation they may serve.
+    // Readings kept: longer than any extrapolation they may serve, forward or
+    // back to a keyframe still in the window.
     gyroHistory_->set_keep_seconds(
-        std::max(params_.max_time_to_use_velocity_model, params_.imu_propagation_max_time) +
+        std::max(
+            {params_.max_time_to_use_velocity_model, params_.imu_propagation_max_time,
+             params_.sliding_window_length}) +
         GYRO_HISTORY_MARGIN);
     if (params_.imu_preintegration.enabled || params_.imu_propagation)
     {

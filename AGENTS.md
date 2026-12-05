@@ -277,7 +277,7 @@ Other behavior:
   shared with the simple estimator) instead of `max_time_to_use_velocity_model`
   (0.75 s), so a front end bridges a LiDAR gap of that length (`prediction_max_time()`,
   both prediction paths; the prediction-residual statistics keep 0.75 s). The
-  history keeps the larger of both plus 1 s.
+  history keeps the largest of both and `sliding_window_length`, plus 1 s.
 - Prediction covariance in an odometry source's frame
   (`predict_covariance_from_residuals`, default on): twist covariance from the
   running mean (`predict_residual_time_const`) of that source's squared
