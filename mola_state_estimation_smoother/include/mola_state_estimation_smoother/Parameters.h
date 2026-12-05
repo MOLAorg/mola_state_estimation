@@ -331,6 +331,29 @@ class Parameters
      * [rad] */
     double relative_pose_increment_sigma_ang = 1e-5;  // [rad]
 
+    /** If > 0, the angular sigma of an increment depends on the axis: this
+     * value for rotations about the two horizontal axes (tilt: roll and
+     * pitch, which gravity also observes through an IMU), and
+     * relative_pose_increment_sigma_ang for rotations about the vertical (yaw,
+     * which only the odometry source observes). 0 (default) = disabled:
+     * relative_pose_increment_sigma_ang applies to the three axes.
+     *
+     * The vertical is the z axis of {enu}. It is expressed in the vehicle
+     * frame at the newer keyframe of the increment, which is where the
+     * rotational error of the factor lives, from the smoother's own estimates
+     * as of its last solver update: T_enu_to_map (the identity, i.e. the z axis
+     * of the reference frame, while nothing observes gravity) and the pose of
+     * the older keyframe of the increment, composed with the increment (with
+     * the increments since the last solved keyframe, if several readings are
+     * fused between two solver updates). It is evaluated once, when the factor
+     * is created, and not revised afterwards.
+     * Before the first successful solver update (also after a reset),
+     * relative_pose_increment_sigma_ang applies to the three axes.
+     *
+     * relative_pose_increment_sigma_per_sqrt_rad adds to both sigmas. Ignored
+     * with relative_pose_increment_from_source_covariance. [rad] */
+    double relative_pose_increment_sigma_tilt = 0.0;  // [rad]
+
     /** Growth of the per-increment linear uncertainty with the distance the
      * increment spans, as a random walk: the asserted variance is
      * `relative_pose_increment_sigma_lin^2 + k^2 * distance`. A dead-reckoned

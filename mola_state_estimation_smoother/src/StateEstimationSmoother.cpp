@@ -89,6 +89,7 @@
 #include "Snapshot.h"
 #include "extrapolation.h"
 #include "prediction_split_dump.h"
+#include "tilt_yaw_covariance.h"
 
 // std:
 #include <algorithm>
@@ -2746,6 +2747,7 @@ void StateEstimationSmoother::fuse_pose_locked(
         // A relative transform is the same quantity in {map} and in {odom_i}:
         // the two chains differ by one constant rigid T_map_to_odom_i, which
         // cancels in T_prev^-1 * T_now.
+        std::optional<mrpt::poses::CPose3D> poseInMap;  // see RelativePoseChain
         if (chain.last_kf.has_value() && chain.last_pose_in_odom.has_value() &&
             *chain.last_kf != this_kf_id)
         {
@@ -2794,6 +2796,32 @@ void StateEstimationSmoother::fuse_pose_locked(
                     incrCov_out(i, i)         = varAng;
                     incrCov_out(i + 3, i + 3) = varLin;
                 }
+                if (params_.relative_pose_increment_sigma_tilt > 0 &&
+                    state_.last_solved_T_enu_to_map.has_value())
+                {
+                    // Roll and pitch have an absolute reference (gravity), yaw
+                    // has none, so the increment may be held loosely about the
+                    // horizontal axes and tightly about the vertical. The
+                    // rotational error of the factor is in the vehicle frame at
+                    // this keyframe (right tangent of the increment), hence the
+                    // attitude of that frame in {enu}, from the last solve.
+                    // A previous keyframe still waiting for its first solve
+                    // only holds a copy of a neighbor's pose: the pose
+                    // dead-reckoned along this chain is used for it instead.
+                    const bool prevIsPending = state_.gtsam->newValues.exists(T(*chain.last_kf));
+                    const mrpt::poses::CPose3D& prevInMap =
+                        (prevIsPending && chain.last_pose_in_map.has_value())
+                            ? *chain.last_pose_in_map
+                            : state_.last_estimated_states.at(*chain.last_kf).pose;
+                    poseInMap = prevInMap + increment;
+                    const mrpt::poses::CPose3D enuToVehicle =
+                        *state_.last_solved_T_enu_to_map + *poseInMap;
+                    const double varTilt =
+                        mrpt::square(params_.relative_pose_increment_sigma_tilt) +
+                        mrpt::square(params_.relative_pose_increment_sigma_per_sqrt_rad) * dA;
+                    incrCov_out.block<3, 3>(0, 0) = tilt_yaw_covariance(
+                        enuToVehicle.getRotationMatrix().asEigen(), varTilt, varAng);
+                }
                 if (params_.relative_pose_increment_from_source_covariance)
                 {
                     // The covariance of the reading, in the right tangent of the
@@ -2824,6 +2852,7 @@ void StateEstimationSmoother::fuse_pose_locked(
         {
             chain.last_kf           = this_kf_id;
             chain.last_pose_in_odom = poseSanitized;
+            chain.last_pose_in_map  = poseInMap;
         }
         chain.last_stamp = timestamp;
 

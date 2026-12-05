@@ -243,7 +243,10 @@ custom copy of the file can be used instead:
       ``relative_pose_increment_sigma_lin`` / ``_ang`` (env vars ``MOLA_REL_POSE_INCR_SIGMA_LIN``
       / ``_ANG``), not by the covariance in the messages. The defaults suit LiDAR odometry
       (``_lin`` 0 = automatic: 0.1 mm once an IMU is being preintegrated, 2 cm otherwise), and
-      are shared by all such sources. For wheel odometry use instead
+      are shared by all such sources. Optionally, ``relative_pose_increment_sigma_tilt``
+      (env var ``MOLA_REL_POSE_INCR_SIGMA_TILT``, default 0 = disabled) sets a separate angular
+      sigma about the two horizontal axes (roll and pitch), keeping ``_ang`` for rotations
+      about the vertical (yaw). For wheel odometry use instead
       ``odomN_as_robot_pose:=False``: it is then fused as planar odometry with its own
       motion model (``odom_motion_model_a1`` .. ``a4``, env vars ``MOLA_ODOM_MOTION_MODEL_A*``).
       See :ref:`section 3 <mola_sta_est_api>`.

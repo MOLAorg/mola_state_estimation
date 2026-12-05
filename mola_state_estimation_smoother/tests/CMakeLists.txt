@@ -105,6 +105,13 @@ mola_add_test(
 )
 
 mola_add_test(
+  TARGET  test-relative-pose-increment-tilt-yaw
+  SOURCES test-relative-pose-increment-tilt-yaw.cpp
+  LINK_LIBRARIES
+    mola::mola_state_estimation_smoother
+)
+
+mola_add_test(
   TARGET  test-relative-source-map-to-odom
   SOURCES test-relative-source-map-to-odom.cpp
   LINK_LIBRARIES

@@ -63,6 +63,7 @@ mola_add_library(
     src/NewestLastFixedLagSmoother.h
     src/extrapolation.h
     src/prediction_split_dump.h
+    src/tilt_yaw_covariance.h
     include/mola_state_estimation_smoother/Parameters.h
     include/mola_state_estimation_smoother/StateEstimationSmoother.h
     include/mola_state_estimation_smoother/pose_pdf_to_string_with_sigmas.h

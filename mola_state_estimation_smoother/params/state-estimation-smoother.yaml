@@ -547,6 +547,14 @@ params:
   relative_pose_increment_sigma_lin: ${MOLA_REL_POSE_INCR_SIGMA_LIN|0}  # [m]
   relative_pose_increment_sigma_ang: ${MOLA_REL_POSE_INCR_SIGMA_ANG|1e-5}  # [rad]
 
+  # If > 0: angular sigma of one increment about the two horizontal axes (roll
+  # and pitch, which gravity also observes), while sigma_ang above is kept for
+  # rotations about the vertical (yaw). The vertical is taken from the
+  # smoother's own attitude estimate when each factor is created; until its
+  # first solver update, sigma_ang applies to the three axes.
+  # 0 = disabled: sigma_ang applies to the three axes.
+  relative_pose_increment_sigma_tilt: ${MOLA_REL_POSE_INCR_SIGMA_TILT|0}  # [rad]
+
   # Growth of the per-increment uncertainty with the size of the increment,
   # as a random walk: variance = sigma_lin^2 + k^2 * distance (and likewise
   # for the rotated angle). Slips and skids happen while moving, independently

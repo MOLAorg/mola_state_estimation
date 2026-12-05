@@ -280,6 +280,7 @@ void Parameters::loadFrom(const mrpt::containers::yaml& cfg)
     MCP_LOAD_OPT(cfg, pose_max_lead_time);
     MCP_LOAD_OPT(cfg, relative_pose_increment_sigma_lin);
     MCP_LOAD_OPT(cfg, relative_pose_increment_sigma_ang);
+    MCP_LOAD_OPT(cfg, relative_pose_increment_sigma_tilt);
     MCP_LOAD_OPT(cfg, relative_pose_increment_sigma_per_sqrt_meter);
     MCP_LOAD_OPT(cfg, relative_pose_increment_sigma_per_sqrt_rad);
     MCP_LOAD_OPT(cfg, pose_robust_huber_threshold);
@@ -294,6 +295,9 @@ void Parameters::loadFrom(const mrpt::containers::yaml& cfg)
         "relative_pose_increment_sigma_lin must be >= 0 (0: automatic) and "
         "relative_pose_increment_sigma_ang > 0: they define the uncertainty of "
         "each increment of an odometry source fused with fuse_pose()");
+    ASSERTMSG_(
+        relative_pose_increment_sigma_tilt >= 0,
+        "relative_pose_increment_sigma_tilt must be >= 0 (0: disabled)");
     ASSERTMSG_(
         relative_pose_increment_sigma_per_sqrt_meter >= 0 &&
             relative_pose_increment_sigma_per_sqrt_rad >= 0,
