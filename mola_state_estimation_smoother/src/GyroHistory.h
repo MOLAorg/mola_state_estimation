@@ -49,6 +49,13 @@ class GyroHistory
 
     explicit GyroHistory(double keepSeconds) : keepSeconds_(keepSeconds) {}
 
+    /// How long [s] readings are kept, counted back from the newest one.
+    void set_keep_seconds(double keepSeconds)
+    {
+        std::lock_guard<std::mutex> lck(mtx_);
+        keepSeconds_ = keepSeconds;
+    }
+
     /// Only readings whose sensor label matches this are used (default: any).
     void set_label_regex(const std::string& re)
     {
@@ -173,7 +180,7 @@ class GyroHistory
     }
 
    private:
-    const double                                   keepSeconds_;
+    double                                         keepSeconds_;
     mutable std::mutex                             mtx_;
     std::optional<std::regex>                      labelRe_;
     std::string                                    label_;

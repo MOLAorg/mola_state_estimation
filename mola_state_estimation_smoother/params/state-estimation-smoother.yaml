@@ -98,7 +98,8 @@ params:
   # Valid estimations will be extrapolated only up to this time since the
   # last incorporated observation. If a request is done farther away, an
   # empty estimation will be returned.
-  # Beyond this time, empty estimations will be returned.
+  # Beyond this time, empty estimations will be returned, except for predictions whose
+  # rotation the gyroscope readings cover (see imu_propagation_max_time).
   # (KITTI360 test_3 has some blackouts >=1.0 seconds while angular acceleration is high, so
   #  this threshold must be < 1.0 s for that dataset)
   max_time_to_use_velocity_model: ${MOLA_MAX_TIME_TO_USE_VELOCITY_MODEL|0.75}
@@ -195,6 +196,10 @@ params:
   # Predict the rotation since the anchor of each prediction with the gyroscope
   # readings received since then (falls back to the constant twist without them).
   imu_propagation: ${MOLA_NAVSTATE_IMU_PROPAGATION|true}
+  # With imu_propagation, predict up to this long [s] after the anchor when the
+  # gyroscope readings cover the interval (e.g. scans missing while the IMU keeps
+  # streaming); max_time_to_use_velocity_model still bounds the other predictions.
+  imu_propagation_max_time: ${MOLA_NAVSTATE_IMU_PROPAGATION_MAX_TIME|2.0}
 
   # Covariance of a prediction in an odometry source's own frame (the motion
   # prior a LiDAR odometry front end receives): from that source's measured

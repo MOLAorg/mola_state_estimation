@@ -97,7 +97,9 @@ std::optional<NavState> FastPredictor::predict(
 
     // dt from the anchor (newest solved keyframe) to the requested time.
     const double dt = mrpt::system::timeDifference(snap->anchorStamp, t_query);
-    if (std::abs(dt) > params.max_time_to_use_velocity_model)
+    if (std::abs(dt) > prediction_max_time(
+                           params, gyro_.get(), mrpt::Clock::toDouble(snap->anchorStamp),
+                           mrpt::Clock::toDouble(t_query)))
     {
         return std::nullopt;
     }
@@ -213,7 +215,9 @@ std::optional<NavState> FastPredictor::predict(
 
         const auto&  rawAnchor = itRaw->second;
         const double dtPred    = mrpt::system::timeDifference(rawAnchor.stamp, t_query);
-        if (std::abs(dtPred) > params.max_time_to_use_velocity_model)
+        if (std::abs(dtPred) > prediction_max_time(
+                                   params, gyro_.get(), mrpt::Clock::toDouble(rawAnchor.stamp),
+                                   mrpt::Clock::toDouble(t_query)))
         {
             return std::nullopt;
         }

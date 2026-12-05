@@ -223,6 +223,9 @@ constexpr double ACC_NORM_MIN_FOR_SI_UNITS = 3.0;
 // accelerometer, when imu_preintegration.accel_scale is automatic.
 constexpr double ACC_UNITS_DETECTION_PERIOD = 0.5;  // [s]
 
+// Gyroscope readings kept beyond the longest extrapolation they may serve [s].
+constexpr double GYRO_HISTORY_MARGIN = 1.0;
+
 void enforce_planar_pose(mrpt::poses::CPose3D& p)
 {
     p.z(0);
@@ -727,9 +730,8 @@ StateEstimationSmoother::StateEstimationSmoother()
     profiler_.setName("StateEstimationSmoother");
     ExecutableBase::setModuleInstanceName("StateEstimationSmoother");
     fastPredictor_ = std::make_unique<FastPredictor>();
-    // Readings kept: longer than any extrapolation (max_time_to_use_velocity_model).
-    constexpr double GYRO_HISTORY_SECONDS = 5.0;
-    gyroHistory_                          = std::make_shared<GyroHistory>(GYRO_HISTORY_SECONDS);
+    // Resized from the parameters in initialize():
+    gyroHistory_ = std::make_shared<GyroHistory>(GYRO_HISTORY_MARGIN);
     fastPredictor_->set_gyro_history(gyroHistory_);
 }
 
@@ -879,6 +881,10 @@ void StateEstimationSmoother::initialize(const mrpt::containers::yaml& cfg)
     }
 
     gyroHistory_->clear();
+    // Readings kept: longer than any extrapolation they may serve.
+    gyroHistory_->set_keep_seconds(
+        std::max(params_.max_time_to_use_velocity_model, params_.imu_propagation_max_time) +
+        GYRO_HISTORY_MARGIN);
     if (params_.imu_preintegration.enabled || params_.imu_propagation)
     {
         gyroHistory_->set_label_regex(params_.imu_preintegration.sensor_label_re);
@@ -2957,7 +2963,10 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
     }
 
     // Check maximum extrapolation time:
-    if (!closesFrameIdx.has_value() || closestFrameDt > params_.max_time_to_use_velocity_model)
+    if (!closesFrameIdx.has_value() ||
+        *closestFrameDt > prediction_max_time(
+                              params_, gyroHistory_.get(), mrpt::Clock::toDouble(closestFrameStamp),
+                              mrpt::Clock::toDouble(timestamp)))
     {
         MRPT_LOG_DEBUG_FMT(
             "[estimated_navstate] Could not find any nearby frame near requested t=%.03f",
@@ -3124,7 +3133,10 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
         const auto&  rawAnchor = itRaw->second;
         const double dtPred    = mrpt::system::timeDifference(rawAnchor.stamp, timestamp);
 
-        if (std::abs(dtPred) > params_.max_time_to_use_velocity_model)
+        if (std::abs(dtPred) > prediction_max_time(
+                                   params_, gyroHistory_.get(),
+                                   mrpt::Clock::toDouble(rawAnchor.stamp),
+                                   mrpt::Clock::toDouble(timestamp)))
         {
             return {};
         }

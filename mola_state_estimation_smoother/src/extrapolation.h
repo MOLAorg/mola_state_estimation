@@ -163,6 +163,23 @@ inline std::optional<Eigen::Matrix3d> gyro_rotation_for_prediction(
     return R;
 }
 
+/** The longest |dt| [s] a prediction may extrapolate from its anchor at t0 to
+ *  t1: max_time_to_use_velocity_model, or imu_propagation_max_time if larger
+ *  and the gyroscope readings cover the interval (the rotation then follows
+ *  them, see gyro_rotation_for_prediction()). */
+inline double prediction_max_time(
+    const Parameters& params, const GyroHistory* gyro, double t0, double t1)
+{
+    const double base = params.max_time_to_use_velocity_model;
+    if (params.imu_propagation_max_time <= base || t1 - t0 <= base)
+    {
+        return base;
+    }
+    return gyro_rotation_for_prediction(params, gyro, t0, t1).has_value()
+               ? params.imu_propagation_max_time
+               : base;
+}
+
 /// Prediction errors an odometry source must have accumulated before they set
 /// the covariance of predictions in its frame.
 constexpr size_t MIN_PREDICTION_RESIDUALS = 10;
