@@ -1802,8 +1802,17 @@ void StateEstimationSmoother::add_to_gyro_history(const mrpt::obs::CObservationI
     }
     const Eigen::Vector3d wSensor(
         imu.get(mrpt::obs::IMU_WX), imu.get(mrpt::obs::IMU_WY), imu.get(mrpt::obs::IMU_WZ));
-    const Eigen::Matrix3d R_bs = imu.sensorPose.getRotationMatrix().asEigen();
-    gyroHistory_->add(imu.sensorLabel, mrpt::Clock::toDouble(imu.timestamp), R_bs * wSensor);
+    const Eigen::Matrix3d R_bs     = imu.sensorPose.getRotationMatrix().asEigen();
+    Eigen::Vector3d       aVehicle = Eigen::Vector3d::Constant(std::nan(""));
+    if (imu.has(mrpt::obs::IMU_X_ACC) && imu.has(mrpt::obs::IMU_Y_ACC) &&
+        imu.has(mrpt::obs::IMU_Z_ACC))
+    {
+        aVehicle = R_bs * Eigen::Vector3d(
+                              imu.get(mrpt::obs::IMU_X_ACC), imu.get(mrpt::obs::IMU_Y_ACC),
+                              imu.get(mrpt::obs::IMU_Z_ACC));
+    }
+    gyroHistory_->add(
+        imu.sensorLabel, mrpt::Clock::toDouble(imu.timestamp), R_bs * wSensor, aVehicle);
 }
 
 void StateEstimationSmoother::update_gyro_history_bias_locked()
@@ -1825,6 +1834,16 @@ void StateEstimationSmoother::update_gyro_history_bias_locked()
         return;
     }
     gyroHistory_->set_bias(g.rawImuRotation.rotate(g.lastBias.gyroscope()));
+
+    // Prototype: the accelerometer model of the translation prediction.
+    Eigen::Vector3d gMap(0, 0, -params_.imu_preintegration.gravity);
+    if (state_.last_solved_T_enu_to_map.has_value())
+    {
+        // Vectors map->enu with this rotation; gravity is along -z of {enu}:
+        gMap = state_.last_solved_T_enu_to_map->getRotationMatrix().asEigen().transpose() * gMap;
+    }
+    gyroHistory_->set_accel_model(
+        g.rawImuRotation.rotate(g.lastBias.accelerometer()), accScale_, gMap);
 }
 
 void StateEstimationSmoother::fuse_imu_locked(const mrpt::obs::CObservationIMU& rawImu)
@@ -3182,6 +3201,25 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
                 params_, timestamp, frame_id, rawAnchor.pose, ret.twist,
                 fromResiduals ? twist_cov_from_residuals(varRate) : anchorTwistCov, fromResiduals,
                 resCount, varRate, dtPred, gyroR, rawPdf.cov);
+        }
+        // Prototype: the mean from the IMU, given the smoothed state at the anchor.
+        if (params_.imu_translation_prediction)
+        {
+            const auto itKf = state_.stamp2frame_index.getDirectMap().find(rawAnchor.stamp);
+            if (itKf != state_.stamp2frame_index.getDirectMap().end())
+            {
+                const auto itSt = state_.last_estimated_states.find(itKf->second);
+                if (itSt != state_.last_estimated_states.end())
+                {
+                    const auto inc = imu_increment_for_prediction(
+                        params_, gyroHistory_.get(), mrpt::Clock::toDouble(rawAnchor.stamp),
+                        mrpt::Clock::toDouble(timestamp), itSt->second.pose, itSt->second.twist);
+                    if (inc)
+                    {
+                        rawPdf.mean = rawAnchor.pose.mean + *inc;
+                    }
+                }
+            }
         }
         apply_pose_sigma_floor(params_, rawPdf);
         ret.pose.copyFrom(rawPdf);

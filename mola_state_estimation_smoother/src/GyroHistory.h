@@ -26,6 +26,7 @@
 #include <regex>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace mola::state_estimation_smoother
 {
@@ -67,7 +68,9 @@ class GyroHistory
      *  frame). Only the first matching label seen is used; readings not newer
      *  than the last one, or not finite, are ignored (a non-finite one leaves
      *  a gap, bridged up to MAX_GAP like any other). */
-    void add(const std::string& label, double t, const Eigen::Vector3d& w)
+    void add(
+        const std::string& label, double t, const Eigen::Vector3d& w,
+        const Eigen::Vector3d& a = Eigen::Vector3d::Constant(std::nan("")))
     {
         std::lock_guard<std::mutex> lck(mtx_);
         if (!w.allFinite() || !std::isfinite(t) ||
@@ -84,9 +87,11 @@ class GyroHistory
             return;
         }
         readings_.emplace_back(t, w);
+        accel_.push_back(a);
         while (!readings_.empty() && readings_.front().first < t - keepSeconds_)
         {
             readings_.pop_front();
+            accel_.pop_front();
         }
     }
 
@@ -104,11 +109,107 @@ class GyroHistory
         bias_ = b;
     }
 
+    /** Accelerometer bias [m/s^2] (vehicle frame) and units scale of the raw
+     *  readings, and gravity [m/s^2] in the reference frame, for propagate(). */
+    void set_accel_model(const Eigen::Vector3d& bias, double scale, const Eigen::Vector3d& gMap)
+    {
+        std::lock_guard<std::mutex> lck(mtx_);
+        accBias_  = bias;
+        accScale_ = scale;
+        gMap_     = gMap;
+    }
+
+    /// Gravity in the reference frame, as last set by set_accel_model().
+    [[nodiscard]] Eigen::Vector3d gravity_in_map() const
+    {
+        std::lock_guard<std::mutex> lck(mtx_);
+        return gMap_;
+    }
+
+    /** Strapdown propagation from t0 to t1 [s]: the rotation and the translation
+     *  of the vehicle (in its frame at t0), given its velocity v0 and gravity g0,
+     *  both in that frame at t0. The readings cover the interval as for
+     *  rotation_between(), and each one must hold an accelerometer reading; the
+     *  accelerometer units must be known. */
+    [[nodiscard]] std::optional<std::pair<Eigen::Matrix3d, Eigen::Vector3d>> propagate(
+        double t0, double t1, const Eigen::Vector3d& v0, const Eigen::Vector3d& g0) const
+    {
+        if (t1 <= t0)
+        {
+            return std::nullopt;
+        }
+        std::lock_guard<std::mutex> lck(mtx_);
+        if (accScale_ <= 0)
+        {
+            return std::nullopt;
+        }
+        // (reading index, duration) of each step, as in rotation_between():
+        std::vector<std::pair<size_t, double>> steps;
+        size_t                                 iBegin = 0;
+        while (iBegin < readings_.size() && readings_[iBegin].first <= t0)
+        {
+            ++iBegin;
+        }
+        size_t iEnd = iBegin;
+        while (iEnd < readings_.size() && readings_[iEnd].first <= t1)
+        {
+            ++iEnd;
+        }
+        if (iBegin == iEnd)
+        {
+            if (iBegin == 0 || t1 - readings_[iBegin - 1].first > MAX_GAP)
+            {
+                return std::nullopt;
+            }
+            steps.emplace_back(iBegin - 1, t1 - t0);
+        }
+        else
+        {
+            if (readings_[iBegin].first - t0 > MAX_GAP || t1 - readings_[iEnd - 1].first > MAX_GAP)
+            {
+                return std::nullopt;
+            }
+            double tPrev = t0;
+            for (size_t i = iBegin; i < iEnd; i++)
+            {
+                if (readings_[i].first - tPrev > MAX_GAP)
+                {
+                    return std::nullopt;
+                }
+                steps.emplace_back(i, readings_[i].first - tPrev);
+                tPrev = readings_[i].first;
+            }
+            steps.emplace_back(iEnd - 1, t1 - tPrev);
+        }
+
+        Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
+        Eigen::Vector3d v = v0;
+        Eigen::Vector3d p = Eigen::Vector3d::Zero();
+        for (const auto& [i, dt] : steps)
+        {
+            if (!accel_[i].allFinite())
+            {
+                return std::nullopt;
+            }
+            const Eigen::Vector3d acc = R * (accScale_ * accel_[i] - accBias_) + g0;
+            p += v * dt + 0.5 * acc * dt * dt;
+            v += acc * dt;
+            const Eigen::Vector3d phi   = (readings_[i].second - bias_) * dt;
+            const double          angle = phi.norm();
+            if (angle > 0)
+            {
+                R = R * Eigen::AngleAxisd(angle, phi / angle).toRotationMatrix();
+            }
+        }
+        return std::make_pair(R, p);
+    }
+
     /// Forgets the readings and the bias.
     void clear()
     {
         std::lock_guard<std::mutex> lck(mtx_);
         readings_.clear();
+        accel_.clear();
         label_.clear();
         bias_.setZero();
     }
@@ -186,6 +287,10 @@ class GyroHistory
     std::string                                    label_;
     std::deque<std::pair<double, Eigen::Vector3d>> readings_;  //!< oldest first
     Eigen::Vector3d                                bias_ = Eigen::Vector3d::Zero();
+    std::deque<Eigen::Vector3d> accel_;  //!< raw accelerometer, vehicle frame, as readings_
+    Eigen::Vector3d             accBias_  = Eigen::Vector3d::Zero();
+    double                      accScale_ = 0;
+    Eigen::Vector3d             gMap_     = Eigen::Vector3d(0, 0, -9.80665);
 };
 
 }  // namespace mola::state_estimation_smoother

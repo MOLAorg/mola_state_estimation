@@ -175,6 +175,29 @@ inline double prediction_max_time(const Parameters& params, bool gyroCovers)
                : params.max_time_to_use_velocity_model;
 }
 
+/** Parameters::imu_translation_prediction: the increment from t0 to t1 [s] by
+ *  strapdown propagation of the smoothed state at t0 (its pose in the reference
+ *  frame, for gravity, and its body velocity), or nothing (disabled, or the
+ *  readings or their accelerometer model do not cover it). */
+inline std::optional<mrpt::poses::CPose3D> imu_increment_for_prediction(
+    const Parameters& params, const GyroHistory* gyro, double t0, double t1,
+    const mrpt::poses::CPose3D& stateInMap, const mrpt::math::TTwist3D& stateTwist)
+{
+    if (!params.imu_translation_prediction || !params.imu_propagation || !gyro)
+    {
+        return std::nullopt;
+    }
+    const Eigen::Vector3d gBody =
+        stateInMap.getRotationMatrix().asEigen().transpose() * gyro->gravity_in_map();
+    const auto r = gyro->propagate(
+        t0, t1, Eigen::Vector3d(stateTwist.vx, stateTwist.vy, stateTwist.vz), gBody);
+    if (!r)
+    {
+        return std::nullopt;
+    }
+    return mrpt::poses::CPose3D::FromRotationAndTranslation(r->first, r->second);
+}
+
 /// Prediction errors an odometry source must have accumulated before they set
 /// the covariance of predictions in its frame.
 constexpr size_t MIN_PREDICTION_RESIDUALS = 10;

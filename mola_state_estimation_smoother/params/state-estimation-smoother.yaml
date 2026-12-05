@@ -201,6 +201,8 @@ params:
   # streaming); max_time_to_use_velocity_model still bounds the other predictions.
   # 3 s: a 2 s outage leaves 2.1 s between scans at 10 Hz.
   imu_propagation_max_time: ${MOLA_NAVSTATE_IMU_PROPAGATION_MAX_TIME|3.0}
+  # Prototype: the translation of those predictions from the IMU too (strapdown).
+  imu_translation_prediction: ${MOLA_NAVSTATE_IMU_TRANSLATION|false}
 
   # Covariance of a prediction in an odometry source's own frame (the motion
   # prior a LiDAR odometry front end receives): from that source's measured

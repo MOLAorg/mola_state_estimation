@@ -423,6 +423,13 @@ class Parameters
      * max_time_to_use_velocity_model; the larger of both applies. */
     double imu_propagation_max_time = 3.0;
 
+    /** Prototype: with imu_propagation, the translation of a prediction in a
+     * source's own frame also comes from the IMU: strapdown from the smoothed
+     * state at the source's last pose (its velocity and attitude, with the
+     * bias-corrected accelerometer and gravity), still anchored at that pose.
+     * Without that state or those readings, the constant twist is used. */
+    bool imu_translation_prediction = false;
+
     /** If true, the covariance of a prediction in an odometry source's own
      * frame (the motion prior a front end such as a LiDAR odometry receives)
      * grows with that source's measured one-step prediction error, instead of

@@ -250,6 +250,18 @@ std::optional<NavState> FastPredictor::predict(
                 fromResiduals ? twist_cov_from_residuals(varRate) : anchorTwistCov, fromResiduals,
                 -1, varRate, dtPred, gyroR, rawPdf.cov);
         }
+        // Prototype: the mean from the IMU, when the snapshot's state is the anchor's.
+        if (params.imu_translation_prediction &&
+            std::abs(mrpt::system::timeDifference(snap->anchorStamp, rawAnchor.stamp)) < 1e-3)
+        {
+            const auto inc = imu_increment_for_prediction(
+                params, gyro_.get(), mrpt::Clock::toDouble(rawAnchor.stamp),
+                mrpt::Clock::toDouble(t_query), snap->anchor.pose.mean, snap->anchor.twist);
+            if (inc)
+            {
+                rawPdf.mean = rawAnchor.pose.mean + *inc;
+            }
+        }
         apply_pose_sigma_floor(params, rawPdf);
         ret.pose.copyFrom(rawPdf);
 
