@@ -223,6 +223,9 @@ constexpr double ACC_NORM_MIN_FOR_SI_UNITS = 3.0;
 // accelerometer, when imu_preintegration.accel_scale is automatic.
 constexpr double ACC_UNITS_DETECTION_PERIOD = 0.5;  // [s]
 
+// Gyroscope readings kept beyond the longest interval they may serve [s].
+constexpr double GYRO_HISTORY_MARGIN = 1.0;
+
 void enforce_planar_pose(mrpt::poses::CPose3D& p)
 {
     p.z(0);
@@ -727,9 +730,8 @@ StateEstimationSmoother::StateEstimationSmoother()
     profiler_.setName("StateEstimationSmoother");
     ExecutableBase::setModuleInstanceName("StateEstimationSmoother");
     fastPredictor_ = std::make_unique<FastPredictor>();
-    // Readings kept: longer than any extrapolation (max_time_to_use_velocity_model).
-    constexpr double GYRO_HISTORY_SECONDS = 5.0;
-    gyroHistory_                          = std::make_shared<GyroHistory>(GYRO_HISTORY_SECONDS);
+    // Resized from the parameters in initialize():
+    gyroHistory_ = std::make_shared<GyroHistory>(GYRO_HISTORY_MARGIN);
     fastPredictor_->set_gyro_history(gyroHistory_);
 }
 
@@ -879,6 +881,13 @@ void StateEstimationSmoother::initialize(const mrpt::containers::yaml& cfg)
     }
 
     gyroHistory_->clear();
+    // Readings kept: longer than any extrapolation they may serve, forward or
+    // back to a keyframe still in the window.
+    gyroHistory_->set_keep_seconds(
+        std::max(
+            {params_.max_time_to_use_velocity_model, params_.imu_propagation_max_time,
+             params_.sliding_window_length}) +
+        GYRO_HISTORY_MARGIN);
     if (params_.imu_preintegration.enabled || params_.imu_propagation)
     {
         gyroHistory_->set_label_regex(params_.imu_preintegration.sensor_label_re);
@@ -2956,8 +2965,19 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
         }
     }
 
+    // The gyroscope rotation from that keyframe to the query, read once: it
+    // decides the limit below and rotates the extrapolations from that keyframe.
+    std::optional<Eigen::Matrix3d> gyroRKf;
+    if (closesFrameIdx.has_value())
+    {
+        gyroRKf = gyro_rotation_for_prediction(
+            params_, gyroHistory_.get(), mrpt::Clock::toDouble(closestFrameStamp),
+            mrpt::Clock::toDouble(timestamp));
+    }
+
     // Check maximum extrapolation time:
-    if (!closesFrameIdx.has_value() || closestFrameDt > params_.max_time_to_use_velocity_model)
+    if (!closesFrameIdx.has_value() ||
+        *closestFrameDt > prediction_max_time(params_, gyroRKf.has_value()))
     {
         MRPT_LOG_DEBUG_FMT(
             "[estimated_navstate] Could not find any nearby frame near requested t=%.03f",
@@ -3036,11 +3056,9 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
             // forward with the configured kinematic model, propagating covariance.
             mrpt::poses::CPose3DPDFGaussian anchorPose;
             anchorPose.copyFrom(retKf.pose);
-            const auto gyroR = gyro_rotation_for_prediction(
-                params_, gyroHistory_.get(), mrpt::Clock::toDouble(closestFrameStamp),
-                mrpt::Clock::toDouble(timestamp));
-            auto mapPdf = extrapolate_pose_pdf(
-                params_, anchorPose, ret.twist, anchorTwistCov, closestFrameDtSigned, true, gyroR);
+            const auto& gyroR  = gyroRKf;
+            auto        mapPdf = extrapolate_pose_pdf(
+                       params_, anchorPose, ret.twist, anchorTwistCov, closestFrameDtSigned, true, gyroR);
             apply_pose_sigma_floor(params_, mapPdf);
             ret.pose.copyFrom(mapPdf);
             navstate_dump_row(timestamp, closestFrameDtSigned, ret);
@@ -3057,11 +3075,9 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
             }
             mrpt::poses::CPose3DPDFGaussian anchorPose;
             anchorPose.copyFrom(retKf.pose);
-            const auto gyroR = gyro_rotation_for_prediction(
-                params_, gyroHistory_.get(), mrpt::Clock::toDouble(closestFrameStamp),
-                mrpt::Clock::toDouble(timestamp));
-            const auto mapPdf = extrapolate_pose_pdf(
-                params_, anchorPose, ret.twist, anchorTwistCov, closestFrameDtSigned, true, gyroR);
+            const auto& gyroR  = gyroRKf;
+            const auto  mapPdf = extrapolate_pose_pdf(
+                 params_, anchorPose, ret.twist, anchorTwistCov, closestFrameDtSigned, true, gyroR);
             auto enuPdf = georef->T_enu_to_map + mapPdf;
             apply_pose_sigma_floor(params_, enuPdf);
             ret.pose.copyFrom(enuPdf);
@@ -3104,11 +3120,9 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
             }
             mrpt::poses::CPose3DPDFGaussian anchorPose;
             anchorPose.copyFrom(retKf.pose);
-            const auto gyroR = gyro_rotation_for_prediction(
-                params_, gyroHistory_.get(), mrpt::Clock::toDouble(closestFrameStamp),
-                mrpt::Clock::toDouble(timestamp));
-            const auto mapPred = extrapolate_pose_pdf(
-                params_, anchorPose, ret.twist, anchorTwistCov, closestFrameDtSigned, true, gyroR);
+            const auto& gyroR   = gyroRKf;
+            const auto  mapPred = extrapolate_pose_pdf(
+                 params_, anchorPose, ret.twist, anchorTwistCov, closestFrameDtSigned, true, gyroR);
             // Transform the {map}-frame prediction into {odom_i}: pred (-) T_frame_wrt_map.
             // The floor goes on AFTER the conversion: it is a statement about the
             // frame the caller asked for, and the composition mixes the angular
@@ -3124,7 +3138,12 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
         const auto&  rawAnchor = itRaw->second;
         const double dtPred    = mrpt::system::timeDifference(rawAnchor.stamp, timestamp);
 
-        if (std::abs(dtPred) > params_.max_time_to_use_velocity_model)
+        // The gyroscope rotation since that pose, read once for the limit and the
+        // extrapolation.
+        const auto gyroR = gyro_rotation_for_prediction(
+            params_, gyroHistory_.get(), mrpt::Clock::toDouble(rawAnchor.stamp),
+            mrpt::Clock::toDouble(timestamp));
+        if (std::abs(dtPred) > prediction_max_time(params_, gyroR.has_value()))
         {
             return {};
         }
@@ -3132,9 +3151,6 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
         // The anchor is the front end's own near-exact pose in {odom_i}, so
         // prediction uncertainty is dominated by the one-step extrapolation, not
         // the absolute {map}-frame keyframe covariance.
-        const auto gyroR = gyro_rotation_for_prediction(
-            params_, gyroHistory_.get(), mrpt::Clock::toDouble(rawAnchor.stamp),
-            mrpt::Clock::toDouble(timestamp));
         mrpt::poses::CPose3DPDFGaussian rawPdf;
         const auto                      itRes = state_.prediction_residuals.find(requestedFrameIdx);
         if (params_.predict_covariance_from_residuals &&

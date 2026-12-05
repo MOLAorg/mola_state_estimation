@@ -97,7 +97,12 @@ std::optional<NavState> FastPredictor::predict(
 
     // dt from the anchor (newest solved keyframe) to the requested time.
     const double dt = mrpt::system::timeDifference(snap->anchorStamp, t_query);
-    if (std::abs(dt) > params.max_time_to_use_velocity_model)
+    // The gyroscope rotation over it, read once: it decides the limit and
+    // rotates the extrapolations from the anchor.
+    const auto gyroRAnchor = gyro_rotation_for_prediction(
+        params, gyro_.get(), mrpt::Clock::toDouble(snap->anchorStamp),
+        mrpt::Clock::toDouble(t_query));
+    if (std::abs(dt) > prediction_max_time(params, gyroRAnchor.has_value()))
     {
         return std::nullopt;
     }
@@ -142,11 +147,9 @@ std::optional<NavState> FastPredictor::predict(
         {
             mrpt::poses::CPose3DPDFGaussian anchorPose;
             anchorPose.copyFrom(ret.pose);
-            const auto gyroR = gyro_rotation_for_prediction(
-                params, gyro_.get(), mrpt::Clock::toDouble(snap->anchorStamp),
-                mrpt::Clock::toDouble(t_query));
-            auto mapPdf = extrapolate_pose_pdf(
-                params, anchorPose, ret.twist, anchorTwistCov, dt, true, gyroR);
+            const auto& gyroR  = gyroRAnchor;
+            auto        mapPdf = extrapolate_pose_pdf(
+                       params, anchorPose, ret.twist, anchorTwistCov, dt, true, gyroR);
             apply_pose_sigma_floor(params, mapPdf);
             ret.pose.copyFrom(mapPdf);
             return ret;
@@ -162,11 +165,9 @@ std::optional<NavState> FastPredictor::predict(
             }
             mrpt::poses::CPose3DPDFGaussian anchorPose;
             anchorPose.copyFrom(ret.pose);
-            const auto gyroR = gyro_rotation_for_prediction(
-                params, gyro_.get(), mrpt::Clock::toDouble(snap->anchorStamp),
-                mrpt::Clock::toDouble(t_query));
-            const auto mapPdf = extrapolate_pose_pdf(
-                params, anchorPose, ret.twist, anchorTwistCov, dt, true, gyroR);
+            const auto& gyroR  = gyroRAnchor;
+            const auto  mapPdf = extrapolate_pose_pdf(
+                 params, anchorPose, ret.twist, anchorTwistCov, dt, true, gyroR);
             auto enuPdf = snap->currentGeoReference->T_enu_to_map + mapPdf;
             apply_pose_sigma_floor(params, enuPdf);
             ret.pose.copyFrom(enuPdf);
@@ -196,11 +197,9 @@ std::optional<NavState> FastPredictor::predict(
             }
             mrpt::poses::CPose3DPDFGaussian anchorPose;
             anchorPose.copyFrom(ret.pose);
-            const auto gyroR = gyro_rotation_for_prediction(
-                params, gyro_.get(), mrpt::Clock::toDouble(snap->anchorStamp),
-                mrpt::Clock::toDouble(t_query));
-            const auto mapPred = extrapolate_pose_pdf(
-                params, anchorPose, ret.twist, anchorTwistCov, dt, true, gyroR);
+            const auto& gyroR   = gyroRAnchor;
+            const auto  mapPred = extrapolate_pose_pdf(
+                 params, anchorPose, ret.twist, anchorTwistCov, dt, true, gyroR);
             // Transform the {map}-frame prediction into {odom_i}: pred (-) T_frame_wrt_map.
             // The floor goes on AFTER the conversion, for the same reason as in
             // the synchronous path: it is a statement about the frame the caller
@@ -213,14 +212,15 @@ std::optional<NavState> FastPredictor::predict(
 
         const auto&  rawAnchor = itRaw->second;
         const double dtPred    = mrpt::system::timeDifference(rawAnchor.stamp, t_query);
-        if (std::abs(dtPred) > params.max_time_to_use_velocity_model)
-        {
-            return std::nullopt;
-        }
-
+        // The gyroscope rotation since that pose, read once for the limit and the
+        // extrapolation.
         const auto gyroR = gyro_rotation_for_prediction(
             params, gyro_.get(), mrpt::Clock::toDouble(rawAnchor.stamp),
             mrpt::Clock::toDouble(t_query));
+        if (std::abs(dtPred) > prediction_max_time(params, gyroR.has_value()))
+        {
+            return std::nullopt;
+        }
         mrpt::poses::CPose3DPDFGaussian rawPdf;
         const auto                      itRes = snap->predictionVarRate.find(itRaw->first);
         const bool                      fromResiduals =

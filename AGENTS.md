@@ -272,7 +272,14 @@ Other behavior:
   too noisy for them). Readings that do not cover the interval (gap over
   50 ms) fall back to the constant twist. Without it, a hand-held sensor
   swinging between scans seeds ICP several degrees off, and a registration can
-  take a wrong basin.
+  take a wrong basin. Where the readings cover the interval, predictions extend
+  to `imu_propagation_max_time` (3 s, env `MOLA_NAVSTATE_IMU_PROPAGATION_MAX_TIME`,
+  shared with the simple estimator, whose default is 2 s: a 2 s scan outage leaves
+  2.1 s between scans) instead of `max_time_to_use_velocity_model`
+  (0.75 s), so a front end bridges a LiDAR gap of that length (`prediction_max_time()`,
+  both prediction paths, fed the same gyroscope rotation the prediction then uses, read
+  once; the prediction-residual statistics keep 0.75 s). The
+  history keeps the largest of both and `sliding_window_length`, plus 1 s.
 - Prediction covariance in an odometry source's frame
   (`predict_covariance_from_residuals`, default on): twist covariance from the
   running mean (`predict_residual_time_const`) of that source's squared

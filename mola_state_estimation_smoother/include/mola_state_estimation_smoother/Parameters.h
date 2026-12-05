@@ -160,7 +160,8 @@ class Parameters
 
     /** Valid estimations will be extrapolated only up to this time since the
      * last incorporated observation. If a request is done farther away, an
-     * empty estimation will be returned.
+     * empty estimation will be returned. Predictions whose rotation the
+     * gyroscope readings cover may go up to imu_propagation_max_time instead.
      */
     double max_time_to_use_velocity_model = 2.0;  // [s]
 
@@ -415,6 +416,12 @@ class Parameters
      * cover the interval, the constant-twist model is used. The IMU is the
      * first one matching imu_preintegration.sensor_label_re. */
     bool imu_propagation = true;
+
+    /** With imu_propagation, the longest extrapolation [s] from a prediction's
+     * anchor when the gyroscope readings cover the interval, e.g. scans missing
+     * while the IMU keeps streaming. Other predictions keep
+     * max_time_to_use_velocity_model; the larger of both applies. */
+    double imu_propagation_max_time = 3.0;
 
     /** If true, the covariance of a prediction in an odometry source's own
      * frame (the motion prior a front end such as a LiDAR odometry receives)
