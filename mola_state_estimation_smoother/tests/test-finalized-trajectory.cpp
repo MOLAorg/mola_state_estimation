@@ -384,6 +384,114 @@ void test_reset_mid_run(
     }
 }
 
+// A LiDAR-inertial configuration: IMU preintegration between the pose keyframes.
+std::string lio_params()
+{
+    return R"###(
+params:
+    vehicle_frame_name: "base_link"
+    reference_frame_name: "map"
+    max_time_to_use_velocity_model: 2.0
+    kinematic_model: KinematicModel::ConstantVelocity
+    sliding_window_length: 1.0
+    relative_pose_increment_sigma_ang: 1e-5
+    min_time_difference_to_create_new_frame: 0.01
+    estimate_geo_reference: false
+    link_first_pose_to_reference_origin_sigma: 1e-6
+    imu_attitude_sigma_deg: 0
+    keep_finalized_trajectory: true
+    imu_preintegration:
+        enabled: true
+)###";
+}
+
+// An offline run ends right after the front end fuses its last pose: no query
+// follows it, so its keyframe is still unsolved when the smoothed trajectory is
+// read. Runs at TAIL_SPEED along +x, one pose every DT (with IMU readings every
+// 10 ms in between if withImu), solving after every pose, and also after the
+// last one only if solveAfterLast.
+constexpr double TAIL_SPEED = 5.0;  // [m/s]
+
+mrpt::poses::CPose3DInterpolator run_and_read_trajectory(bool withImu, bool solveAfterLast)
+{
+    mola::state_estimation_smoother::StateEstimationSmoother nav;
+    nav.initialize(mrpt::containers::yaml::FromText(withImu ? lio_params() : params_with(true)));
+
+    const auto cov = mrpt::math::CMatrixDouble66(mrpt::math::CMatrixDouble66::Identity() * 1e-6);
+    constexpr unsigned IMU_PER_POSE = 10;
+    for (unsigned i = 0; i < N_POSES; i++)
+    {
+        const double t = i * DT;
+        if (withImu && i > 0)
+        {
+            for (unsigned k = 1; k <= IMU_PER_POSE; k++)
+            {
+                // Constant velocity, level: the accelerometer reads gravity only.
+                mrpt::obs::CObservationIMU imu;
+                imu.timestamp   = mrpt::Clock::fromDouble(t - DT + k * DT / IMU_PER_POSE - 1e-4);
+                imu.sensorLabel = "imu";
+                imu.set(mrpt::obs::IMU_X_ACC, 0.0);
+                imu.set(mrpt::obs::IMU_Y_ACC, 0.0);
+                imu.set(mrpt::obs::IMU_Z_ACC, 9.81);
+                imu.set(mrpt::obs::IMU_WX, 0.0);
+                imu.set(mrpt::obs::IMU_WY, 0.0);
+                imu.set(mrpt::obs::IMU_WZ, 0.0);
+                nav.fuse_imu(imu);
+            }
+        }
+        const auto p = mrpt::poses::CPose3D::FromXYZYawPitchRoll(TAIL_SPEED * t, 0, 0, 0, 0, 0);
+        nav.fuse_pose(mrpt::Clock::fromDouble(t), mrpt::poses::CPose3DPDFGaussian(p, cov), "odom");
+        if (i + 1 < N_POSES || solveAfterLast)
+        {
+            (void)nav.estimated_navstate(mrpt::Clock::fromDouble(t), "odom");
+        }
+    }
+    ASSERT_EQUAL_(nav.solve_failures(), 0U);
+
+    const auto traj = nav.estimated_trajectory(
+        mrpt::Clock::time_point::min(), mrpt::Clock::time_point::max(), "odom");
+    ASSERT_(traj.has_value());
+
+    // Reading it again must not change it: nothing is pending any more.
+    const auto again = nav.estimated_trajectory(
+        mrpt::Clock::time_point::min(), mrpt::Clock::time_point::max(), "odom");
+    ASSERT_(again.has_value());
+    ASSERT_EQUAL_(again->size(), traj->size());
+    for (auto it1 = traj->begin(), it2 = again->begin(); it1 != traj->end(); ++it1, ++it2)
+    {
+        ASSERT_(it1->first == it2->first);
+        ASSERT_LT_(
+            mrpt::poses::CPose3D(it1->second).distanceTo(mrpt::poses::CPose3D(it2->second)), 1e-9);
+    }
+    return *traj;
+}
+
+// The tail of the smoothed trajectory is the solved one: the last pose lies on
+// the true path, and the run that never queried after its last pose gives the
+// same trajectory, pose by pose, as one that did. Without solving what is
+// pending, the last pose would repeat the previous one (TAIL_SPEED * DT behind).
+void test_tail_solved_without_final_query(bool withImu)
+{
+    const auto flushed   = run_and_read_trajectory(withImu, /*solveAfterLast=*/false);
+    const auto reference = run_and_read_trajectory(withImu, /*solveAfterLast=*/true);
+
+    const double tLast = (N_POSES - 1) * DT;
+    const auto   last  = flushed.rbegin();
+    ASSERT_NEAR_(mrpt::Clock::toDouble(last->first), tLast, 1e-6);
+    ASSERT_NEAR_(last->second.x, TAIL_SPEED * tLast, 0.02);
+    ASSERT_NEAR_(last->second.y, 0.0, 0.02);
+    ASSERT_NEAR_(last->second.z, 0.0, 0.02);
+
+    ASSERT_EQUAL_(flushed.size(), reference.size());
+    for (auto itF = flushed.begin(), itR = reference.begin(); itF != flushed.end(); ++itF, ++itR)
+    {
+        ASSERT_(itF->first == itR->first);
+        const double d =
+            mrpt::poses::CPose3D(itF->second).distanceTo(mrpt::poses::CPose3D(itR->second));
+        ASSERT_LT_(d, 1e-6);
+    }
+}
+
 // An unknown frame cannot be served, and must not be silently answered in the
 // reference frame.
 void test_unknown_frame()
@@ -414,6 +522,8 @@ int main(int argc, char** argv)
          [] { test_reset_mid_run(true, "odom", false, true); }},
         {"full_reset_redefines_frames", [] { test_reset_mid_run(false, "odom"); }},
         {"unknown_frame", &test_unknown_frame},
+        {"tail_solved_without_final_query", [] { test_tail_solved_without_final_query(false); }},
+        {"tail_solved_without_final_query_lio", [] { test_tail_solved_without_final_query(true); }},
     };
 
     bool anyFail = false;

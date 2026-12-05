@@ -29,6 +29,7 @@
 #include <mrpt/poses/CPose3DPDFGaussian.h>
 #include <mrpt/poses/Lie/SE.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <optional>
@@ -161,6 +162,17 @@ inline std::optional<Eigen::Matrix3d> gyro_rotation_for_prediction(
         R                = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
     }
     return R;
+}
+
+/** The longest |dt| [s] a prediction may extrapolate from its anchor:
+ *  max_time_to_use_velocity_model, or imu_propagation_max_time if larger when
+ *  the gyroscope readings cover the interval (gyroCovers: the rotation from
+ *  gyro_rotation_for_prediction() over it, which the prediction then uses). */
+inline double prediction_max_time(const Parameters& params, bool gyroCovers)
+{
+    return gyroCovers
+               ? std::max(params.max_time_to_use_velocity_model, params.imu_propagation_max_time)
+               : params.max_time_to_use_velocity_model;
 }
 
 /// Prediction errors an odometry source must have accumulated before they set
