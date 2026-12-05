@@ -342,8 +342,10 @@ class Parameters
      * rotational error of the factor lives, from the smoother's own estimates
      * as of its last solver update: T_enu_to_map (the identity, i.e. the z axis
      * of the reference frame, while nothing observes gravity) and the pose of
-     * the older keyframe of the increment, composed with the increment. It is
-     * evaluated once, when the factor is created, and not revised afterwards.
+     * the older keyframe of the increment, composed with the increment (with
+     * the increments since the last solved keyframe, if several readings are
+     * fused between two solver updates). It is evaluated once, when the factor
+     * is created, and not revised afterwards.
      * Before the first successful solver update (also after a reset),
      * relative_pose_increment_sigma_ang applies to the three axes.
      *

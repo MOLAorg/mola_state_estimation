@@ -2738,6 +2738,7 @@ void StateEstimationSmoother::fuse_pose_locked(
         // A relative transform is the same quantity in {map} and in {odom_i}:
         // the two chains differ by one constant rigid T_map_to_odom_i, which
         // cancels in T_prev^-1 * T_now.
+        std::optional<mrpt::poses::CPose3D> poseInMap;  // see RelativePoseChain
         if (chain.last_kf.has_value() && chain.last_pose_in_odom.has_value() &&
             *chain.last_kf != this_kf_id)
         {
@@ -2794,10 +2795,18 @@ void StateEstimationSmoother::fuse_pose_locked(
                     // horizontal axes and tightly about the vertical. The
                     // rotational error of the factor is in the vehicle frame at
                     // this keyframe (right tangent of the increment), hence the
-                    // attitude of that frame in {enu}, from the last solve:
+                    // attitude of that frame in {enu}, from the last solve.
+                    // A previous keyframe still waiting for its first solve
+                    // only holds a copy of a neighbor's pose: the pose
+                    // dead-reckoned along this chain is used for it instead.
+                    const bool prevIsPending = state_.gtsam->newValues.exists(T(*chain.last_kf));
+                    const mrpt::poses::CPose3D& prevInMap =
+                        (prevIsPending && chain.last_pose_in_map.has_value())
+                            ? *chain.last_pose_in_map
+                            : state_.last_estimated_states.at(*chain.last_kf).pose;
+                    poseInMap = prevInMap + increment;
                     const mrpt::poses::CPose3D enuToVehicle =
-                        *state_.last_solved_T_enu_to_map +
-                        state_.last_estimated_states.at(*chain.last_kf).pose + increment;
+                        *state_.last_solved_T_enu_to_map + *poseInMap;
                     const double varTilt =
                         mrpt::square(params_.relative_pose_increment_sigma_tilt) +
                         mrpt::square(params_.relative_pose_increment_sigma_per_sqrt_rad) * dA;
@@ -2834,6 +2843,7 @@ void StateEstimationSmoother::fuse_pose_locked(
         {
             chain.last_kf           = this_kf_id;
             chain.last_pose_in_odom = poseSanitized;
+            chain.last_pose_in_map  = poseInMap;
         }
         chain.last_stamp = timestamp;
 

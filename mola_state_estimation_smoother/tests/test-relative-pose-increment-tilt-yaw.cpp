@@ -28,7 +28,7 @@
 #include <mrpt/poses/CPose3D.h>
 #include <mrpt/poses/CPose3DPDFGaussian.h>
 
-#include <array>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <string>
@@ -190,6 +190,64 @@ Sigmas run(
     return s;
 }
 
+/// The vehicle starts level, the solver runs once, and then every reading is
+/// fused with no solver update in between: first it rolls onto its side in a
+/// few steps, then it moves straight ahead. Returns the reported sigmas of
+/// its attitude in {map} at the end.
+Sigmas run_rolling_without_solves()
+{
+    constexpr size_t NUM_ROLL_STEPS = 3;
+
+    mola::state_estimation_smoother::StateEstimationSmoother est;
+    if (VERBOSE)
+    {
+        est.setMinLoggingLevel(mrpt::system::LVL_DEBUG);
+    }
+    est.initialize(mrpt::containers::yaml::FromText(params_yaml(SIGMA_TILT)));
+
+    mrpt::poses::CPose3DPDFGaussian pdf;
+    for (int k = 0; k < 6; k++)
+    {
+        pdf.cov(k, k) = mrpt::square(1e-4);
+    }
+
+    mrpt::Clock::time_point stamp = mrpt::Clock::fromDouble(0.0);
+    est.fuse_pose(stamp, pdf, "map");
+    est.fuse_pose(stamp, pdf, "odom");
+    ASSERT_(est.estimated_navstate(stamp, "map").has_value());
+
+    for (size_t i = 1; i <= NUM_ROLL_STEPS + NUM_INCREMENTS; i++)
+    {
+        const double t         = POSE_DT * static_cast<double>(i);
+        const size_t rollSteps = std::min(i, NUM_ROLL_STEPS);
+        const double roll      = 90.0_deg * static_cast<double>(rollSteps) / NUM_ROLL_STEPS;
+        const double x         = VELOCITY * POSE_DT * static_cast<double>(i - rollSteps);
+        stamp                  = mrpt::Clock::fromDouble(t);
+        pdf.mean               = mrpt::poses::CPose3D::FromXYZYawPitchRoll(x, 0, 0, 0, 0, roll);
+        est.fuse_pose(stamp, pdf, "odom");
+    }
+
+    // Several updates, for the solver to converge from the initial values of
+    // the keyframes, which know nothing of the roll.
+    for (int k = 0; k < 5; k++)
+    {
+        ASSERT_(est.estimated_navstate(stamp, "map").has_value());
+    }
+    const auto nav = est.estimated_navstate(stamp, "map");
+    ASSERT_(nav.has_value());
+    ASSERT_NEAR_(nav->pose.mean.roll(), 90.0_deg, 1.0_deg);
+    mrpt::math::CMatrixDouble66 cov;
+    nav->pose.getCovariance(cov);
+
+    Sigmas s;
+    s.yaw   = std::sqrt(cov(3, 3));
+    s.pitch = std::sqrt(cov(4, 4));
+    s.roll  = std::sqrt(cov(5, 5));
+    std::cout << "  sigmas [rad]: yaw=" << s.yaw << " pitch=" << s.pitch << " roll=" << s.roll
+              << "\n";
+    return s;
+}
+
 void test_smoother_axes()
 {
     const double n       = static_cast<double>(NUM_INCREMENTS);
@@ -239,6 +297,18 @@ void test_smoother_axes()
         ASSERT_(isTight(s.yaw));
         ASSERT_(isTight(s.pitch));
         ASSERT_(isTight(s.roll));
+    }
+
+    // Readings fused between two solver updates: the attitude of each new
+    // keyframe must include the rotation of the ones still pending before it,
+    // or the tight axis stays where it was at the last update (the vehicle z
+    // axis, horizontal once on its side).
+    std::cout << "Vehicle rolling onto its side, then straight, no solver update in between:\n";
+    {
+        const Sigmas s = run_rolling_without_solves();
+        ASSERT_(isTight(s.yaw));
+        ASSERT_(isLoose(s.pitch));
+        ASSERT_(isLoose(s.roll));
     }
 
     // {map} itself on its side in {enu}, vehicle aligned with {map}: the

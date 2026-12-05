@@ -494,6 +494,12 @@ class StateEstimationSmoother : public mola::NavStateFilter,
             std::optional<frame_index_t>                   last_kf;
             std::optional<mrpt::poses::CPose3DPDFGaussian> last_pose_in_odom;
 
+            /// Pose of `last_kf` in the reference frame as dead-reckoned from
+            /// the keyframe before it, when its increment got a tilt/yaw
+            /// covariance (relative_pose_increment_sigma_tilt). Stands in for
+            /// its estimate until that keyframe goes through a solver update.
+            std::optional<mrpt::poses::CPose3D> last_pose_in_map;
+
             /// Timestamp of the last accepted sample: readings not strictly
             /// newer are dropped, since the chain tail is what the next
             /// increment is measured from.
