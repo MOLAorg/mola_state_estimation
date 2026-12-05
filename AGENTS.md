@@ -301,6 +301,8 @@ Other behavior:
   `estimated_navstate()` served lock-free by `FastPredictor` from the latest
   `Snapshot`. The synchronous path is deterministic.
 - `estimated_trajectory()` (`keep_finalized_trajectory`): keyframes' final values,
+  plus the window's current ones after solving what is pending (a keyframe not yet
+  solved holds its neighbor's value: the last pose of an offline run),
   only those holding a pose or odometry observation (`State::pose_keyframes`);
   IMU-, twist- or GNSS-only keyframes are left out, their attitude is poorly observed.
 - `estimated_navstate()` returns empty, instead of throwing, while the graph

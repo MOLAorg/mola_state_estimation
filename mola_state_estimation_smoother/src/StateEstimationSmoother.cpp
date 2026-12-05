@@ -3193,6 +3193,15 @@ std::optional<mrpt::poses::CPose3DInterpolator> StateEstimationSmoother::estimat
     }
     auto lck = mrpt::lockHelper(stateMutex_);
 
+    // Solve whatever is still pending first. A keyframe created after the last
+    // solve holds its neighbor's value until one runs: e.g. the last pose of an
+    // offline run, fused after the front end's last query, would otherwise be
+    // served as a copy of the previous one.
+    if (has_pending_updates_locked())
+    {
+        process_pending_gtsam_updates_locked();
+    }
+
     // The stored poses are keyframe poses in the reference frame. For an
     // odometry frame they are converted with the LATEST estimate of
     // T_frame_wrt_map, held constant over the whole trajectory: exact while the
@@ -5760,6 +5769,64 @@ void StateEstimationSmoother::attach_extra_gyro_factors_locked()
             it = s.linksAwaiting.erase(it);
         }
     }
+}
+
+bool StateEstimationSmoother::has_pending_updates_locked() const
+{
+    const auto& g = *state_.gtsam;
+    if (!g.newFactors.empty() || !g.newValues.empty() || !g.pendingKinematic.empty() ||
+        !g.factorsToRemove.empty())
+    {
+        return true;
+    }
+    if (!params_.imu_preintegration.enabled)
+    {
+        return false;
+    }
+
+    // A link waits until the newest reading reaches its later keyframe:
+    const auto& kf2stamp      = state_.stamp2frame_index.getInverseMap();
+    const auto  readingsCover = [&](const GtsamImpl::frame_pair_t& link, double newest)
+    {
+        const auto ia = kf2stamp.find(link.first);
+        const auto ib = kf2stamp.find(link.second);
+        if (ia == kf2stamp.end() || ib == kf2stamp.end())
+        {
+            return false;  // the link is gone: dropped without a factor
+        }
+        return newest >= std::max(key_stamp_seconds(ia->second), key_stamp_seconds(ib->second));
+    };
+
+    const bool unitsKnown = accScale_ != 0 || params_.imu_preintegration.gyro_only;
+    if (g.pimParams && !g.rawImu.empty() && unitsKnown)
+    {
+        const double newest = g.rawImu.back().t;
+        for (const auto& link : g.imuLinksAwaiting)
+        {
+            if (readingsCover(link, newest))
+            {
+                return true;
+            }
+        }
+    }
+    if (g.ahrsParams)
+    {
+        for (const auto& s : g.extraGyros)
+        {
+            if (s.label.empty() || s.raw.empty())
+            {
+                continue;
+            }
+            for (const auto& link : s.linksAwaiting)
+            {
+                if (readingsCover(link, s.raw.back().t))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 void StateEstimationSmoother::attach_imu_factors_locked()
