@@ -224,6 +224,11 @@ Relative formulation (wheel odometry and every non-`{map}` `fuse_pose()` source)
   preintegrated (not `gyro_only`), 2 cm otherwise); the supplied covariance is
   only used by the anchor factor. `relative_pose_increment_sigma_per_sqrt_meter`/`_per_sqrt_rad` add
   a variance growing linearly with the increment size (random walk).
+  `relative_pose_increment_sigma_tilt` (default 0 = off): if > 0, that sigma about
+  the two horizontal axes and `_ang` about the vertical only
+  (`src/tilt_yaw_covariance.h`). The vertical comes from the last solved
+  `T_enu_to_map` and previous-keyframe pose, evaluated once at factor creation;
+  before the first solve, `_ang` on the three axes.
 
 Other behavior:
 - `pose_robust_huber_threshold` (0 = off): Huber kernel on every per-reading

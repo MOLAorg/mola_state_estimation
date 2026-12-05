@@ -89,6 +89,7 @@
 #include "Snapshot.h"
 #include "extrapolation.h"
 #include "prediction_split_dump.h"
+#include "tilt_yaw_covariance.h"
 
 // std:
 #include <algorithm>
@@ -2784,6 +2785,24 @@ void StateEstimationSmoother::fuse_pose_locked(
                 {
                     incrCov_out(i, i)         = varAng;
                     incrCov_out(i + 3, i + 3) = varLin;
+                }
+                if (params_.relative_pose_increment_sigma_tilt > 0 &&
+                    state_.last_solved_T_enu_to_map.has_value())
+                {
+                    // Roll and pitch have an absolute reference (gravity), yaw
+                    // has none, so the increment may be held loosely about the
+                    // horizontal axes and tightly about the vertical. The
+                    // rotational error of the factor is in the vehicle frame at
+                    // this keyframe (right tangent of the increment), hence the
+                    // attitude of that frame in {enu}, from the last solve:
+                    const mrpt::poses::CPose3D enuToVehicle =
+                        *state_.last_solved_T_enu_to_map +
+                        state_.last_estimated_states.at(*chain.last_kf).pose + increment;
+                    const double varTilt =
+                        mrpt::square(params_.relative_pose_increment_sigma_tilt) +
+                        mrpt::square(params_.relative_pose_increment_sigma_per_sqrt_rad) * dA;
+                    incrCov_out.block<3, 3>(0, 0) = tilt_yaw_covariance(
+                        enuToVehicle.getRotationMatrix().asEigen(), varTilt, varAng);
                 }
                 if (params_.relative_pose_increment_from_source_covariance)
                 {
