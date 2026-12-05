@@ -199,7 +199,8 @@ params:
   # With imu_propagation, predict up to this long [s] after the anchor when the
   # gyroscope readings cover the interval (e.g. scans missing while the IMU keeps
   # streaming); max_time_to_use_velocity_model still bounds the other predictions.
-  imu_propagation_max_time: ${MOLA_NAVSTATE_IMU_PROPAGATION_MAX_TIME|2.0}
+  # 3 s: a 2 s outage leaves 2.1 s between scans at 10 Hz.
+  imu_propagation_max_time: ${MOLA_NAVSTATE_IMU_PROPAGATION_MAX_TIME|3.0}
 
   # Covariance of a prediction in an odometry source's own frame (the motion
   # prior a LiDAR odometry front end receives): from that source's measured

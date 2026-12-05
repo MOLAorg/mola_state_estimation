@@ -155,8 +155,8 @@ void test_gap(bool asyncBackend)
     // Within it, a prediction as before:
     ASSERT_(predict_after_gap(asyncBackend, 0.0, 0.5).has_value());
     // Readings over the whole interval, but past imu_propagation_max_time
-    // (2 s by default): none either.
-    ASSERT_(!predict_after_gap(asyncBackend, 2.5, 2.5).has_value());
+    // (3 s by default): none either.
+    ASSERT_(!predict_after_gap(asyncBackend, 3.5, 3.5).has_value());
 }
 }  // namespace
 

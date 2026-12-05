@@ -421,7 +421,7 @@ class Parameters
      * anchor when the gyroscope readings cover the interval, e.g. scans missing
      * while the IMU keeps streaming. Other predictions keep
      * max_time_to_use_velocity_model; the larger of both applies. */
-    double imu_propagation_max_time = 2.0;
+    double imu_propagation_max_time = 3.0;
 
     /** If true, the covariance of a prediction in an odometry source's own
      * frame (the motion prior a front end such as a LiDAR odometry receives)
