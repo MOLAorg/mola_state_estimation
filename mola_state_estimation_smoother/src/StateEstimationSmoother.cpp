@@ -1305,14 +1305,12 @@ void StateEstimationSmoother::reset_motion()
 
 bool StateEstimationSmoother::transform_frame(const mrpt::poses::CPose3D& b)
 {
-    // The factor graph is not re-expressed: the caller resets it. The keyframes
-    // finalized so far are plain poses, though, and must end up in the frame
-    // the front end continues in, so the change waits for that reset.
-    if (params_.keep_finalized_trajectory)
-    {
-        auto lck            = mrpt::lockHelper(stateMutex_);
-        pendingFrameChange_ = pendingFrameChange_ ? b + *pendingFrameChange_ : b;
-    }
+    // The factor graph is not re-expressed: the caller resets it, and that reset
+    // must not keep the frames (see reset_locked()). The keyframes finalized so
+    // far are plain poses, though, and must end up in the frame the front end
+    // continues in, so the change waits for that reset.
+    auto lck            = mrpt::lockHelper(stateMutex_);
+    pendingFrameChange_ = pendingFrameChange_ ? b + *pendingFrameChange_ : b;
     return false;
 }
 

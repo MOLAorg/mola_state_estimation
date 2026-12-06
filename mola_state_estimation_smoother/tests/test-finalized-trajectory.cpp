@@ -323,13 +323,16 @@ void test_reset_keeps_the_window()
 // or in an odometry frame) already placed the vehicle elsewhere, and the
 // estimate must stay with them. A full reset() starts from scratch instead: the
 // first pose after it is linked to the origin again, as needed when the front
-// end redefines its frame.
+// end redefines its frame. So does a reset_motion() right after a frame change
+// the estimator could not apply (frameChangeFirst), with or without the
+// trajectory kept: kept frames would not match the poses fused next.
 void test_reset_mid_run(
-    bool keepFrames, const std::string& poseFrame, bool newSource = false, bool twice = false)
+    bool keepFrames, const std::string& poseFrame, bool newSource = false, bool twice = false,
+    bool frameChangeFirst = false)
 {
     mola::state_estimation_smoother::StateEstimationSmoother nav;
     nav.initialize(mrpt::containers::yaml::FromText(
-        params_with(true) + "    link_first_pose_to_reference_origin_sigma: 1e-6\n"));
+        params_with(!frameChangeFirst) + "    link_first_pose_to_reference_origin_sigma: 1e-6\n"));
 
     const auto cov = mrpt::math::CMatrixDouble66(mrpt::math::CMatrixDouble66::Identity() * 1e-4);
     constexpr unsigned RESET_AT = N_POSES / 2;
@@ -337,6 +340,10 @@ void test_reset_mid_run(
     {
         if (i == RESET_AT)
         {
+            if (frameChangeFirst)
+            {
+                ASSERT_(!nav.transform_frame(mrpt::poses::CPose3D::Identity()));
+            }
             if (keepFrames)
             {
                 nav.reset_motion();
@@ -375,7 +382,8 @@ void test_reset_mid_run(
         const auto ns = nav.estimated_navstate(mrpt::Clock::fromDouble(t), "map");
         if (i > RESET_AT + 1)
         {
-            const double expectedX = keepFrames && !twice ? SPEED * t : SPEED * (t - RESET_AT * DT);
+            const double expectedX =
+                keepFrames && !twice && !frameChangeFirst ? SPEED * t : SPEED * (t - RESET_AT * DT);
             ASSERT_(ns.has_value());
             ASSERT_NEAR_(ns->pose.mean.x(), expectedX, 0.05);
             ASSERT_NEAR_(ns->pose.mean.y(), 0.0, 0.05);
@@ -610,6 +618,8 @@ int main(int argc, char** argv)
         {"reset_motion_twice_without_solve_is_full",
          [] { test_reset_mid_run(true, "odom", false, true); }},
         {"full_reset_redefines_frames", [] { test_reset_mid_run(false, "odom"); }},
+        {"reset_motion_after_frame_change_is_full",
+         [] { test_reset_mid_run(true, "odom", false, false, true); }},
         {"full_reset_keeps_earlier_poses", [] { test_full_reset_keeps_earlier_poses(0, 0); }},
         {"reset_motion_fallback_keeps_earlier_poses",
          [] { test_full_reset_keeps_earlier_poses(2, 0); }},
