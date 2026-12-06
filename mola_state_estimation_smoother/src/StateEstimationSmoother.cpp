@@ -1318,6 +1318,16 @@ bool StateEstimationSmoother::transform_frame(const mrpt::poses::CPose3D& b)
 
 void StateEstimationSmoother::reset_locked(bool keepFrames)
 {
+    // A frame change that could not be applied leaves the kept frames out of
+    // step with the poses fused next: only a full reset is consistent.
+    if (keepFrames && pendingFrameChange_)
+    {
+        MRPT_LOG_WARN(
+            "reset_motion() right after a frame change this estimator could not apply: "
+            "resetting from scratch instead");
+        keepFrames = false;
+    }
+
     // The keyframes still in the window would be lost with the state: record
     // their latest values as final, as when they leave the window, so the
     // smoothed trajectory has no gap across a reset.
@@ -1423,20 +1433,31 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
     // Without {map} kept, the first pose after this reset defines it again and
     // the odometry frames are placed anew: the keyframes finalized so far must
     // go on through the transforms valid until now, so they close a segment.
-    if (params_.keep_finalized_trajectory && !mapDefinedBeforeReset_ &&
-        !finalizedTrajectory_.empty())
+    // A pending frame change reaches every keyframe finalized before it, so
+    // the segments closed by earlier resets follow it too.
+    if (params_.keep_finalized_trajectory && !mapDefinedBeforeReset_)
     {
-        FinalizedSegment seg;
-        seg.poses           = std::move(finalizedTrajectory_);
-        seg.T_frame_wrt_map = std::move(segmentAnchors);
         if (pendingFrameChange_)
         {
-            seg.frameChange = *pendingFrameChange_;
+            for (auto& seg : finalizedSegments_)
+            {
+                seg.frameChange = *pendingFrameChange_ + seg.frameChange;
+            }
         }
-        finalizedSegments_.push_back(std::move(seg));
-        finalizedTrajectory_ = mrpt::poses::CPose3DInterpolator();
+        if (!finalizedTrajectory_.empty())
+        {
+            FinalizedSegment seg;
+            seg.poses           = std::move(finalizedTrajectory_);
+            seg.T_frame_wrt_map = std::move(segmentAnchors);
+            if (pendingFrameChange_)
+            {
+                seg.frameChange = *pendingFrameChange_;
+            }
+            finalizedSegments_.push_back(std::move(seg));
+            finalizedTrajectory_ = mrpt::poses::CPose3DInterpolator();
+        }
     }
-    // A frame change is only meaningful for the reset that follows it:
+    // Taken by this reset, which is a full one whenever a change was pending:
     pendingFrameChange_.reset();
 
     state_ = State();
@@ -3363,10 +3384,16 @@ std::optional<mrpt::poses::CPose3DInterpolator> StateEstimationSmoother::estimat
                 continue;
             }
             const auto pInMap = mrpt::poses::CPose3D(p);
-            if (T_enu_to_map || (T_frame_wrt_map && !T_seg_frame_wrt_map))
+            if (T_enu_to_map)
             {
-                // ENU, or a frame unknown then: the best available answer.
+                // ENU: the best available answer.
                 ret.insert(t, toRequestedFrame(pInMap));
+            }
+            else if (T_frame_wrt_map && !T_seg_frame_wrt_map)
+            {
+                // A frame unknown then: the latest transform, as the best
+                // available answer, with the change all other frames follow.
+                ret.insert(t, (seg.frameChange + (pInMap - *T_frame_wrt_map)).asTPose());
             }
             else if (T_seg_frame_wrt_map)
             {

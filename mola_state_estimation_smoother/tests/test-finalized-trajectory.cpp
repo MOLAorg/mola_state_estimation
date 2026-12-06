@@ -29,6 +29,7 @@
 #include <iostream>
 #include <map>
 #include <string>
+#include <vector>
 
 using namespace mrpt::literals;  // _deg
 
@@ -391,50 +392,62 @@ void test_reset_mid_run(
 // the reset. A reset_motion() that falls back to a full reset (no solve since
 // the previous one) is the same case. With a frame change first, as from a
 // front end that re-levels its frame and then resets the estimator because it
-// cannot apply the change itself, the earlier keyframes follow that change too.
-void test_full_reset_keeps_earlier_poses(bool viaResetMotion, bool withFrameChange)
+// cannot apply the change itself, the earlier keyframes follow that change too,
+// including those closed by an earlier reset when the frame changes twice.
+//
+// resetMotionCalls: 0 for reset(), otherwise that many reset_motion() calls.
+// frameChanges: 0, 1 (before the only reset) or 2 (before each of two resets).
+void test_full_reset_keeps_earlier_poses(unsigned resetMotionCalls, unsigned frameChanges)
 {
     mola::state_estimation_smoother::StateEstimationSmoother nav;
     nav.initialize(mrpt::containers::yaml::FromText(
         params_with(true) + "    link_first_pose_to_reference_origin_sigma: 1e-6\n"));
 
     const auto cov = mrpt::math::CMatrixDouble66(mrpt::math::CMatrixDouble66::Identity() * 1e-4);
-    constexpr unsigned RESET_AT = N_POSES / 2;
+    const std::vector<unsigned> resetsAt = frameChanges == 2
+                                               ? std::vector<unsigned>{N_POSES / 3, 2 * N_POSES / 3}
+                                               : std::vector<unsigned>{N_POSES / 2};
     // The odometry frame starts away from {map}, which the first pose defines:
     const auto odomStart =
         mrpt::poses::CPose3D::FromXYZYawPitchRoll(5.0, -3.0, 0.5, 30.0_deg, 2.0_deg, -1.5_deg);
-    // A tilt correction of the front end's frame, about its origin:
-    const auto b      = withFrameChange ? mrpt::poses::CPose3D::FromXYZYawPitchRoll(
-                                              0, 0, 0, 0.5_deg, 10.0_deg, 0.3_deg)
-                                        : mrpt::poses::CPose3D::Identity();
+    // Corrections of the front end's frame: a tilt about its origin, then a
+    // general one.
+    const std::vector<mrpt::poses::CPose3D> changes = {
+        mrpt::poses::CPose3D::FromXYZYawPitchRoll(0, 0, 0, 0.5_deg, 10.0_deg, 0.3_deg),
+        mrpt::poses::CPose3D::FromXYZYawPitchRoll(0.5, -0.2, 0.1, -2.0_deg, -4.0_deg, 6.0_deg)};
     const auto inOdom = [&](double t)
     {
         return odomStart + mrpt::poses::CPose3D::FromXYZYawPitchRoll(
                                SPEED * t, 0, 0, 0.0_deg, 0.0_deg, 0.0_deg);
     };
 
+    // The front end's frame changes so far, composed:
+    auto   frame     = mrpt::poses::CPose3D::Identity();
+    size_t nextReset = 0;
     for (unsigned i = 0; i < N_POSES; i++)
     {
-        if (i == RESET_AT)
+        if (nextReset < resetsAt.size() && i == resetsAt[nextReset])
         {
-            if (withFrameChange)
+            if (nextReset < frameChanges)
             {
+                const auto& b = changes.at(nextReset);
                 ASSERT_(!nav.transform_frame(b));
+                frame = b + frame;
             }
-            if (viaResetMotion)
-            {
-                nav.reset_motion();
-                nav.reset_motion();
-            }
-            else
+            if (resetMotionCalls == 0)
             {
                 nav.reset();
             }
+            for (unsigned k = 0; k < resetMotionCalls; k++)
+            {
+                nav.reset_motion();
+            }
+            nextReset++;
         }
         const double t = i * DT;
-        // From the frame change on, the front end works in the changed frame:
-        const auto p = i >= RESET_AT ? b + inOdom(t) : inOdom(t);
-        nav.fuse_pose(mrpt::Clock::fromDouble(t), mrpt::poses::CPose3DPDFGaussian(p, cov), "odom");
+        nav.fuse_pose(
+            mrpt::Clock::fromDouble(t), mrpt::poses::CPose3DPDFGaussian(frame + inOdom(t), cov),
+            "odom");
         (void)nav.estimated_navstate(mrpt::Clock::fromDouble(t), "odom");
     }
 
@@ -443,8 +456,8 @@ void test_full_reset_keeps_earlier_poses(bool viaResetMotion, bool withFrameChan
     ASSERT_(traj.has_value());
     ASSERT_GT_(traj->size(), N_POSES / 2);
 
-    // The front end re-expresses its earlier poses with the frame change too,
-    // so the whole trajectory is b + inOdom(t):
+    // The front end re-expresses its earlier poses with each frame change too,
+    // so the whole trajectory is in the last frame:
     double prevT = -1;
     for (const auto& [t, p] : *traj)
     {
@@ -453,11 +466,11 @@ void test_full_reset_keeps_earlier_poses(bool viaResetMotion, bool withFrameChan
         {
             ASSERT_LT_(tt - prevT, 1.5 * DT);
         }
-        ASSERT_LT_(mrpt::poses::CPose3D(p).distanceTo(b + inOdom(tt)), 0.05);
+        ASSERT_LT_(mrpt::poses::CPose3D(p).distanceTo(frame + inOdom(tt)), 0.05);
         prevT = tt;
     }
     ASSERT_NEAR_(mrpt::Clock::toDouble(traj->begin()->first), 0.0, 1e-6);
-    ASSERT_GT_(mrpt::Clock::toDouble(traj->rbegin()->first), (RESET_AT + 1) * DT);
+    ASSERT_GT_(mrpt::Clock::toDouble(traj->rbegin()->first), (resetsAt.back() + 1) * DT);
 }
 
 // A LiDAR-inertial configuration: IMU preintegration between the pose keyframes.
@@ -597,12 +610,14 @@ int main(int argc, char** argv)
         {"reset_motion_twice_without_solve_is_full",
          [] { test_reset_mid_run(true, "odom", false, true); }},
         {"full_reset_redefines_frames", [] { test_reset_mid_run(false, "odom"); }},
-        {"full_reset_keeps_earlier_poses",
-         [] { test_full_reset_keeps_earlier_poses(false, false); }},
+        {"full_reset_keeps_earlier_poses", [] { test_full_reset_keeps_earlier_poses(0, 0); }},
         {"reset_motion_fallback_keeps_earlier_poses",
-         [] { test_full_reset_keeps_earlier_poses(true, false); }},
+         [] { test_full_reset_keeps_earlier_poses(2, 0); }},
         {"frame_change_then_reset_keeps_earlier_poses",
-         [] { test_full_reset_keeps_earlier_poses(false, true); }},
+         [] { test_full_reset_keeps_earlier_poses(0, 1); }},
+        {"frame_change_then_reset_motion_keeps_earlier_poses",
+         [] { test_full_reset_keeps_earlier_poses(1, 1); }},
+        {"two_frame_changes_keep_earlier_poses", [] { test_full_reset_keeps_earlier_poses(0, 2); }},
         {"unknown_frame", &test_unknown_frame},
         {"tail_solved_without_final_query", [] { test_tail_solved_without_final_query(false); }},
         {"tail_solved_without_final_query_lio", [] { test_tail_solved_without_final_query(true); }},

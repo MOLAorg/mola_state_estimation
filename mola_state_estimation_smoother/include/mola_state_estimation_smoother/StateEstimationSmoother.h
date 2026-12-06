@@ -195,7 +195,9 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     /** The live state cannot be re-expressed in another frame: returns false,
      * so the caller resets the estimator. The trajectory already finalized
      * (see estimated_trajectory()) does follow the change: the full reset that
-     * comes next applies it to the keyframes recorded until then. */
+     * comes next applies it to every keyframe recorded until then. A
+     * reset_motion() right after it falls back to a full reset, since kept
+     * frames would not match the poses fused next. */
 #if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_TRANSFORM_FRAME)
     bool transform_frame(const mrpt::poses::CPose3D& b) override;
 #else
@@ -338,10 +340,11 @@ class StateEstimationSmoother : public mola::NavStateFilter,
      *  A full reset redefines {map} and where each odometry frame sits in it.
      *  The keyframes finalized before it keep the transforms valid then: an
      *  odometry frame known at the reset serves them through its estimate at
-     *  that moment, and a frame change that transform_frame() received before
-     *  the reset is applied to them, as the front end applies it to its own
-     *  poses. In {map} they stay in the {map} of their own segment, with that
-     *  change applied; in ENU they use the latest T_enu_to_map, as before.
+     *  that moment (a frame unknown then, through its latest one), and every
+     *  frame change that transform_frame() received after them is applied to
+     *  them, as the front end applies it to its own poses. In {map} they stay
+     *  in the {map} of their own segment, with those changes applied; in ENU
+     *  they use the latest T_enu_to_map, as before.
      */
     [[nodiscard]] std::optional<mrpt::poses::CPose3DInterpolator> estimated_trajectory(
         const mrpt::Clock::time_point& start_time, const mrpt::Clock::time_point& end_time,
@@ -826,7 +829,8 @@ class StateEstimationSmoother : public mola::NavStateFilter,
         mrpt::poses::CPose3DInterpolator poses;
         /// T_frame_wrt_map of each odometry frame known at the reset, by name.
         std::map<std::string, mrpt::poses::CPose3D> T_frame_wrt_map;
-        /// Frame change received by transform_frame() before the reset.
+        /// Frame changes received by transform_frame() since its keyframes
+        /// were recorded, composed.
         mrpt::poses::CPose3D frameChange;
     };
     std::vector<FinalizedSegment> finalizedSegments_;
