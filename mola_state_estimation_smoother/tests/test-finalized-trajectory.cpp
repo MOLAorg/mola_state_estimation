@@ -29,6 +29,7 @@
 #include <iostream>
 #include <map>
 #include <string>
+#include <vector>
 
 using namespace mrpt::literals;  // _deg
 
@@ -322,13 +323,16 @@ void test_reset_keeps_the_window()
 // or in an odometry frame) already placed the vehicle elsewhere, and the
 // estimate must stay with them. A full reset() starts from scratch instead: the
 // first pose after it is linked to the origin again, as needed when the front
-// end redefines its frame.
+// end redefines its frame. So does a reset_motion() right after a frame change
+// the estimator could not apply (frameChangeFirst), with or without the
+// trajectory kept: kept frames would not match the poses fused next.
 void test_reset_mid_run(
-    bool keepFrames, const std::string& poseFrame, bool newSource = false, bool twice = false)
+    bool keepFrames, const std::string& poseFrame, bool newSource = false, bool twice = false,
+    bool frameChangeFirst = false)
 {
     mola::state_estimation_smoother::StateEstimationSmoother nav;
     nav.initialize(mrpt::containers::yaml::FromText(
-        params_with(true) + "    link_first_pose_to_reference_origin_sigma: 1e-6\n"));
+        params_with(!frameChangeFirst) + "    link_first_pose_to_reference_origin_sigma: 1e-6\n"));
 
     const auto cov = mrpt::math::CMatrixDouble66(mrpt::math::CMatrixDouble66::Identity() * 1e-4);
     constexpr unsigned RESET_AT = N_POSES / 2;
@@ -336,6 +340,10 @@ void test_reset_mid_run(
     {
         if (i == RESET_AT)
         {
+            if (frameChangeFirst)
+            {
+                ASSERT_(!nav.transform_frame(mrpt::poses::CPose3D::Identity()));
+            }
             if (keepFrames)
             {
                 nav.reset_motion();
@@ -374,7 +382,8 @@ void test_reset_mid_run(
         const auto ns = nav.estimated_navstate(mrpt::Clock::fromDouble(t), "map");
         if (i > RESET_AT + 1)
         {
-            const double expectedX = keepFrames && !twice ? SPEED * t : SPEED * (t - RESET_AT * DT);
+            const double expectedX =
+                keepFrames && !twice && !frameChangeFirst ? SPEED * t : SPEED * (t - RESET_AT * DT);
             ASSERT_(ns.has_value());
             ASSERT_NEAR_(ns->pose.mean.x(), expectedX, 0.05);
             ASSERT_NEAR_(ns->pose.mean.y(), 0.0, 0.05);
@@ -382,6 +391,94 @@ void test_reset_mid_run(
             ASSERT_NEAR_(ns->twist.vx, SPEED, 0.2);
         }
     }
+}
+
+// A full reset mid-run defines {map} again at the first pose after it, so the
+// odometry frame sits elsewhere in the new {map}. The keyframes finalized
+// before the reset must still come out where the front end put them: in the
+// odometry frame, the whole trajectory follows the poses fused, with no jump at
+// the reset. A reset_motion() that falls back to a full reset (no solve since
+// the previous one) is the same case. With a frame change first, as from a
+// front end that re-levels its frame and then resets the estimator because it
+// cannot apply the change itself, the earlier keyframes follow that change too,
+// including those closed by an earlier reset when the frame changes twice.
+//
+// resetMotionCalls: 0 for reset(), otherwise that many reset_motion() calls.
+// frameChanges: 0, 1 (before the only reset) or 2 (before each of two resets).
+void test_full_reset_keeps_earlier_poses(unsigned resetMotionCalls, unsigned frameChanges)
+{
+    mola::state_estimation_smoother::StateEstimationSmoother nav;
+    nav.initialize(mrpt::containers::yaml::FromText(
+        params_with(true) + "    link_first_pose_to_reference_origin_sigma: 1e-6\n"));
+
+    const auto cov = mrpt::math::CMatrixDouble66(mrpt::math::CMatrixDouble66::Identity() * 1e-4);
+    const std::vector<unsigned> resetsAt = frameChanges == 2
+                                               ? std::vector<unsigned>{N_POSES / 3, 2 * N_POSES / 3}
+                                               : std::vector<unsigned>{N_POSES / 2};
+    // The odometry frame starts away from {map}, which the first pose defines:
+    const auto odomStart =
+        mrpt::poses::CPose3D::FromXYZYawPitchRoll(5.0, -3.0, 0.5, 30.0_deg, 2.0_deg, -1.5_deg);
+    // Corrections of the front end's frame: a tilt about its origin, then a
+    // general one.
+    const std::vector<mrpt::poses::CPose3D> changes = {
+        mrpt::poses::CPose3D::FromXYZYawPitchRoll(0, 0, 0, 0.5_deg, 10.0_deg, 0.3_deg),
+        mrpt::poses::CPose3D::FromXYZYawPitchRoll(0.5, -0.2, 0.1, -2.0_deg, -4.0_deg, 6.0_deg)};
+    const auto inOdom = [&](double t)
+    {
+        return odomStart + mrpt::poses::CPose3D::FromXYZYawPitchRoll(
+                               SPEED * t, 0, 0, 0.0_deg, 0.0_deg, 0.0_deg);
+    };
+
+    // The front end's frame changes so far, composed:
+    auto   frame     = mrpt::poses::CPose3D::Identity();
+    size_t nextReset = 0;
+    for (unsigned i = 0; i < N_POSES; i++)
+    {
+        if (nextReset < resetsAt.size() && i == resetsAt[nextReset])
+        {
+            if (nextReset < frameChanges)
+            {
+                const auto& b = changes.at(nextReset);
+                ASSERT_(!nav.transform_frame(b));
+                frame = b + frame;
+            }
+            if (resetMotionCalls == 0)
+            {
+                nav.reset();
+            }
+            for (unsigned k = 0; k < resetMotionCalls; k++)
+            {
+                nav.reset_motion();
+            }
+            nextReset++;
+        }
+        const double t = i * DT;
+        nav.fuse_pose(
+            mrpt::Clock::fromDouble(t), mrpt::poses::CPose3DPDFGaussian(frame + inOdom(t), cov),
+            "odom");
+        (void)nav.estimated_navstate(mrpt::Clock::fromDouble(t), "odom");
+    }
+
+    const auto traj = nav.estimated_trajectory(
+        mrpt::Clock::time_point::min(), mrpt::Clock::time_point::max(), "odom");
+    ASSERT_(traj.has_value());
+    ASSERT_GT_(traj->size(), N_POSES / 2);
+
+    // The front end re-expresses its earlier poses with each frame change too,
+    // so the whole trajectory is in the last frame:
+    double prevT = -1;
+    for (const auto& [t, p] : *traj)
+    {
+        const double tt = mrpt::Clock::toDouble(t);
+        if (prevT >= 0)
+        {
+            ASSERT_LT_(tt - prevT, 1.5 * DT);
+        }
+        ASSERT_LT_(mrpt::poses::CPose3D(p).distanceTo(frame + inOdom(tt)), 0.05);
+        prevT = tt;
+    }
+    ASSERT_NEAR_(mrpt::Clock::toDouble(traj->begin()->first), 0.0, 1e-6);
+    ASSERT_GT_(mrpt::Clock::toDouble(traj->rbegin()->first), (resetsAt.back() + 1) * DT);
 }
 
 // A LiDAR-inertial configuration: IMU preintegration between the pose keyframes.
@@ -521,6 +618,16 @@ int main(int argc, char** argv)
         {"reset_motion_twice_without_solve_is_full",
          [] { test_reset_mid_run(true, "odom", false, true); }},
         {"full_reset_redefines_frames", [] { test_reset_mid_run(false, "odom"); }},
+        {"reset_motion_after_frame_change_is_full",
+         [] { test_reset_mid_run(true, "odom", false, false, true); }},
+        {"full_reset_keeps_earlier_poses", [] { test_full_reset_keeps_earlier_poses(0, 0); }},
+        {"reset_motion_fallback_keeps_earlier_poses",
+         [] { test_full_reset_keeps_earlier_poses(2, 0); }},
+        {"frame_change_then_reset_keeps_earlier_poses",
+         [] { test_full_reset_keeps_earlier_poses(0, 1); }},
+        {"frame_change_then_reset_motion_keeps_earlier_poses",
+         [] { test_full_reset_keeps_earlier_poses(1, 1); }},
+        {"two_frame_changes_keep_earlier_poses", [] { test_full_reset_keeps_earlier_poses(0, 2); }},
         {"unknown_frame", &test_unknown_frame},
         {"tail_solved_without_final_query", [] { test_tail_solved_without_final_query(false); }},
         {"tail_solved_without_final_query_lio", [] { test_tail_solved_without_final_query(true); }},

@@ -192,6 +192,18 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     void reset_motion();
 #endif
 
+    /** The live state cannot be re-expressed in another frame: returns false,
+     * so the caller resets the estimator. The trajectory already finalized
+     * (see estimated_trajectory()) does follow the change: the full reset that
+     * comes next applies it to every keyframe recorded until then. A
+     * reset_motion() right after it falls back to a full reset, since kept
+     * frames would not match the poses fused next. */
+#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_TRANSFORM_FRAME)
+    bool transform_frame(const mrpt::poses::CPose3D& b) override;
+#else
+    bool transform_frame(const mrpt::poses::CPose3D& b);
+#endif
+
 #if defined(MOLA_SMOOTHER_HAS_IMU_BIAS_SOURCE)
     /** \name ImuBiasSource (with `imu_bias_tracking`)
      *  @{ */
@@ -324,6 +336,15 @@ class StateEstimationSmoother : public mola::NavStateFilter,
      *  {map} itself moves with respect to ENU while that estimate is refined;
      *  keyframes finalized before the geo-reference converged, and those still
      *  in the window, use the latest one.
+     *
+     *  A full reset redefines {map} and where each odometry frame sits in it.
+     *  The keyframes finalized before it keep the transforms valid then: an
+     *  odometry frame known at the reset serves them through its estimate at
+     *  that moment (a frame unknown then, through its latest one), and every
+     *  frame change that transform_frame() received after them is applied to
+     *  them, as the front end applies it to its own poses. In {map} they stay
+     *  in the {map} of their own segment, with those changes applied; in ENU
+     *  they use the latest T_enu_to_map, as before.
      */
     [[nodiscard]] std::optional<mrpt::poses::CPose3DInterpolator> estimated_trajectory(
         const mrpt::Clock::time_point& start_time, const mrpt::Clock::time_point& end_time,
@@ -796,7 +817,26 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     /// each recorded at the moment it left the window. Only filled when
     /// `keep_finalized_trajectory` is set. Kept outside State so that a reset
     /// of the factor graph does not discard the history already collected.
+    /// Since the last full reset only: the earlier ones are in
+    /// finalizedSegments_.
     mrpt::poses::CPose3DInterpolator finalizedTrajectory_;
+    /// Keyframes finalized before a full reset, which redefines {map} and the
+    /// odometry frames in it: each segment keeps the transforms valid when it
+    /// was closed, to serve its poses in another frame.
+    struct FinalizedSegment
+    {
+        /// In the {map} of this segment.
+        mrpt::poses::CPose3DInterpolator poses;
+        /// T_frame_wrt_map of each odometry frame known at the reset, by name.
+        std::map<std::string, mrpt::poses::CPose3D> T_frame_wrt_map;
+        /// Frame changes received by transform_frame() since its keyframes
+        /// were recorded, composed.
+        mrpt::poses::CPose3D frameChange;
+    };
+    std::vector<FinalizedSegment> finalizedSegments_;
+    /// transform_frame() changes not applied yet, composed; the next reset
+    /// takes them.
+    std::optional<mrpt::poses::CPose3D> pendingFrameChange_;
     /// Recent accelerometer readings of the preintegrated IMU (stamp [s], in
     /// the vehicle frame), read by level_enu_to_map_locked(). Kept outside
     /// State: a front end that levels itself from the IMU resets the estimator
