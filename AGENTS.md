@@ -318,6 +318,10 @@ Other behavior:
   solved holds its neighbor's value: the last pose of an offline run),
   only those holding a pose or odometry observation (`State::pose_keyframes`);
   IMU-, twist- or GNSS-only keyframes are left out, their attitude is poorly observed.
+  A full reset (or a `reset_motion()` falling back to one) closes a segment
+  (`finalizedSegments_`) with the odometry-frame transforms valid then, plus any
+  frame change `transform_frame()` received before it (that call still returns
+  false); earlier keyframes are served through those, not through the latest ones.
 - `estimated_navstate()` returns empty, instead of throwing, while the graph
   cannot be solved yet. Any exception in the solve (`solve_locked()`: update,
   estimate or marginals) is logged and resets the smoother; it never reaches callers.
