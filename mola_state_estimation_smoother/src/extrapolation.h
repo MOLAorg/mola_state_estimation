@@ -207,8 +207,8 @@ inline mrpt::math::CMatrixDouble66 twist_cov_from_residuals(const std::array<dou
  *  errors (see twist_cov_from_residuals()). Past errors understate it while the
  *  sliding window holds a gap in every input longer than
  *  max_time_to_use_velocity_model, since no data observed the velocity over the
- *  gap: until the gap leaves the window, each variance is raised to the graph's
- *  own marginal one for the anchor. */
+ *  gap: until the gap leaves the window, each twist variance is raised to the
+ *  graph's own marginal one for the anchor. */
 inline mrpt::math::CMatrixDouble66 prediction_twist_cov_from_residuals(
     const Parameters& p, const std::array<double, 6>& varRate,
     const mrpt::math::CMatrixDouble66&            anchorTwistCov,
@@ -217,7 +217,7 @@ inline mrpt::math::CMatrixDouble66 prediction_twist_cov_from_residuals(
 {
     auto cov = twist_cov_from_residuals(varRate);
     if (lastInputGapEnd.has_value() &&
-        mrpt::system::timeDifference(*lastInputGapEnd, anchorStamp) < p.sliding_window_length)
+        mrpt::system::timeDifference(*lastInputGapEnd, anchorStamp) <= p.sliding_window_length)
     {
         for (int i = 0; i < 6; i++)
         {
