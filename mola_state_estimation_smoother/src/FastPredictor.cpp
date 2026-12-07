@@ -228,8 +228,10 @@ std::optional<NavState> FastPredictor::predict(
         if (fromResiduals)
         {
             rawPdf = extrapolate_pose_pdf(
-                params, rawAnchor.pose, ret.twist, twist_cov_from_residuals(itRes->second), dtPred,
-                false /* no random walk: in the residuals already */, gyroR);
+                params, rawAnchor.pose, ret.twist,
+                prediction_twist_cov_from_residuals(
+                    params, itRes->second, anchorTwistCov, snap->lastInputGapEnd, rawAnchor.stamp),
+                dtPred, false /* no random walk: in the residuals already */, gyroR);
         }
         else
         {
@@ -247,8 +249,11 @@ std::optional<NavState> FastPredictor::predict(
             }
             prediction_split_dump(
                 params, t_query, frame_id, rawAnchor.pose, ret.twist,
-                fromResiduals ? twist_cov_from_residuals(varRate) : anchorTwistCov, fromResiduals,
-                -1, varRate, dtPred, gyroR, rawPdf.cov);
+                fromResiduals
+                    ? prediction_twist_cov_from_residuals(
+                          params, varRate, anchorTwistCov, snap->lastInputGapEnd, rawAnchor.stamp)
+                    : anchorTwistCov,
+                fromResiduals, -1, varRate, dtPred, gyroR, rawPdf.cov);
         }
         apply_pose_sigma_floor(params, rawPdf);
         ret.pose.copyFrom(rawPdf);

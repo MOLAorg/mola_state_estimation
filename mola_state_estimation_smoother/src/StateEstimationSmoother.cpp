@@ -1643,6 +1643,8 @@ void StateEstimationSmoother::fuse_odometry(
 void StateEstimationSmoother::fuse_odometry_locked(
     const mrpt::obs::CObservationOdometry& odom, const std::string& odomName)
 {
+    note_input_locked(odom.timestamp);
+
     // Integrates new wheels-based odometry observations into the estimator.
     //  This is a convenience method that internally ends up calling
     //  fuse_pose(), but computing the uncertainty of odometry increments
@@ -1898,6 +1900,8 @@ void StateEstimationSmoother::update_gyro_history_bias_locked()
 
 void StateEstimationSmoother::fuse_imu_locked(const mrpt::obs::CObservationIMU& rawImu)
 {
+    note_input_locked(rawImu.timestamp);
+
     // Preintegration needs every raw reading, before any decimation below.
     if (params_.imu_preintegration.enabled)
     {
@@ -2341,6 +2345,7 @@ void StateEstimationSmoother::fuse_gnss_locked(const mrpt::obs::CObservationGPS&
         MRPT_LOG_DEBUG("[fuse_gnss]: Ignoring reading since it has no GGA data.");
         return;
     }
+    note_input_locked(gps.timestamp);
     const auto& gga = gps.getMsgByClass<mrpt::obs::gnss::Message_NMEA_GGA>();
 
     if (!gga.fields.fix_quality)
@@ -2677,6 +2682,8 @@ void StateEstimationSmoother::fuse_pose_locked(
     const mrpt::Clock::time_point& timestamp, const mrpt::poses::CPose3DPDFGaussian& pose,
     const std::string& frame_id)
 {
+    note_input_locked(timestamp);
+
     // get this numerical frame_id :
     move_wheels_odometry_frame_aside_locked(frame_id);
     const auto frame_id_idx = add_or_get_odom_frame_id(frame_id);
@@ -2955,6 +2962,8 @@ void StateEstimationSmoother::fuse_twist_locked(
     const mrpt::Clock::time_point& timestamp, const mrpt::math::TTwist3D& twist,
     const mrpt::math::CMatrixDouble66& twistCov)
 {
+    note_input_locked(timestamp);
+
     const gtsam::Vector3 v    = {twist.vx, twist.vy, twist.vz};
     const gtsam::Vector3 w    = {twist.wx, twist.wy, twist.wz};
     gtsam::Matrix3       vCov = twistCov.asEigen().block<3, 3>(0, 0);
@@ -3255,7 +3264,10 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
             itRes->second.count >= MIN_PREDICTION_RESIDUALS)
         {
             rawPdf = extrapolate_pose_pdf(
-                params_, rawAnchor.pose, ret.twist, twist_cov_from_residuals(itRes->second.varRate),
+                params_, rawAnchor.pose, ret.twist,
+                prediction_twist_cov_from_residuals(
+                    params_, itRes->second.varRate, anchorTwistCov, state_.last_input_gap_end,
+                    rawAnchor.stamp),
                 dtPred, false /* no random walk: in the residuals already */, gyroR);
         }
         else
@@ -3277,8 +3289,11 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
             }
             prediction_split_dump(
                 params_, timestamp, frame_id, rawAnchor.pose, ret.twist,
-                fromResiduals ? twist_cov_from_residuals(varRate) : anchorTwistCov, fromResiduals,
-                resCount, varRate, dtPred, gyroR, rawPdf.cov);
+                fromResiduals ? prediction_twist_cov_from_residuals(
+                                    params_, varRate, anchorTwistCov, state_.last_input_gap_end,
+                                    rawAnchor.stamp)
+                              : anchorTwistCov,
+                fromResiduals, resCount, varRate, dtPred, gyroR, rawPdf.cov);
         }
         apply_pose_sigma_floor(params_, rawPdf);
         ret.pose.copyFrom(rawPdf);
@@ -4114,6 +4129,20 @@ void StateEstimationSmoother::note_input_stamp(
     }
     std::lock_guard<std::mutex> lck(inputStampsMutex_);
     inputStamps_.note(source, t);
+}
+
+void StateEstimationSmoother::note_input_locked(const mrpt::Clock::time_point& t)
+{
+    auto& newest = state_.newest_input_stamp;
+    if (newest.has_value() &&
+        mrpt::system::timeDifference(*newest, t) > params_.max_time_to_use_velocity_model)
+    {
+        state_.last_input_gap_end = t;
+    }
+    if (!newest.has_value() || t > *newest)
+    {
+        newest = t;
+    }
 }
 
 // A wrong stamp ahead of the present must be told apart from a source that is
@@ -6184,6 +6213,7 @@ std::shared_ptr<const Snapshot> StateEstimationSmoother::build_snapshot_locked()
             snap->predictionVarRate[id] = res.varRate;
         }
     }
+    snap->lastInputGapEnd = state_.last_input_gap_end;
 
     snap->geoReference        = state_.geo_reference;
     snap->currentGeoReference = get_geo_reference_locked();
