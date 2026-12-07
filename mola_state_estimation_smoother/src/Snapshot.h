@@ -82,6 +82,9 @@ struct Snapshot
     /// time squared (see State::prediction_residuals).
     std::map<odometry_frameid_t, std::array<double, 6>> predictionVarRate;
 
+    /// See State::last_input_gap_end.
+    std::optional<mrpt::Clock::time_point> lastInputGapEnd;
+
     /// Current georeference (fixed or estimated), if any.
     std::optional<mola::Georeferencing> geoReference;
 

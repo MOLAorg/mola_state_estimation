@@ -28,6 +28,7 @@
 #include <mrpt/poses/CPose3D.h>
 #include <mrpt/poses/CPose3DPDFGaussian.h>
 #include <mrpt/poses/Lie/SE.h>
+#include <mrpt/system/datetime.h>
 
 #include <algorithm>
 #include <array>
@@ -198,6 +199,30 @@ inline mrpt::math::CMatrixDouble66 twist_cov_from_residuals(const std::array<dou
     for (int i = 0; i < 6; i++)
     {
         cov(i, i) = varRate[static_cast<size_t>(i)];
+    }
+    return cov;
+}
+
+/** Twist covariance of a frame-local prediction from the source's prediction
+ *  errors (see twist_cov_from_residuals()). Past errors understate it while the
+ *  sliding window holds a gap in every input longer than
+ *  max_time_to_use_velocity_model, since no data observed the velocity over the
+ *  gap: until the gap leaves the window, each variance is raised to the graph's
+ *  own marginal one for the anchor. */
+inline mrpt::math::CMatrixDouble66 prediction_twist_cov_from_residuals(
+    const Parameters& p, const std::array<double, 6>& varRate,
+    const mrpt::math::CMatrixDouble66&            anchorTwistCov,
+    const std::optional<mrpt::Clock::time_point>& lastInputGapEnd,
+    const mrpt::Clock::time_point&                anchorStamp)
+{
+    auto cov = twist_cov_from_residuals(varRate);
+    if (lastInputGapEnd.has_value() &&
+        mrpt::system::timeDifference(*lastInputGapEnd, anchorStamp) < p.sliding_window_length)
+    {
+        for (int i = 0; i < 6; i++)
+        {
+            cov(i, i) = std::max(cov(i, i), anchorTwistCov(i, i));
+        }
     }
     return cov;
 }

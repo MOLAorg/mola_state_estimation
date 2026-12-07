@@ -206,7 +206,9 @@ params:
   # prior a LiDAR odometry front end receives): from that source's measured
   # one-step prediction errors (running mean, time constant in seconds), not
   # from the graph's twist marginal, which mostly reflects how loosely the
-  # kinematic factors tie velocities to poses.
+  # kinematic factors tie velocities to poses. Exception: while the window holds
+  # a gap in every input longer than max_time_to_use_velocity_model, no variance
+  # is below the marginal's, since nothing observed the velocity over the gap.
   predict_covariance_from_residuals: ${MOLA_NAVSTATE_PREDICT_COV_FROM_RESIDUALS|true}
   predict_residual_time_const: ${MOLA_NAVSTATE_PREDICT_RESIDUAL_TAU|10.0}
 

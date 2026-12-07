@@ -292,7 +292,10 @@ Other behavior:
   one-step prediction errors (`State::prediction_residuals`, copied into the
   `Snapshot`), no random-walk term on top; the graph's twist marginal until 10
   errors are in, whose per-axis median seeds the mean (a start-up transient
-  must not set it: `test-prediction-residual-seed`).
+  must not set it: `test-prediction-residual-seed`). While the window holds a
+  gap in every input longer than `max_time_to_use_velocity_model`
+  (`State::last_input_gap_end`), each variance is at least the marginal's: the
+  velocity over the gap was never observed (`test-prediction-after-input-gap`).
 - Linear kinematics (`sigma_random_walk_acceleration_linear` 5 m/s²,
   `sigma_integrator_position` 1 m, YAML and C++): a prior on accelerations,
   centripetal included. An accurate odometry-frame pose source must come out

@@ -496,6 +496,12 @@ class StateEstimationSmoother : public mola::NavStateFilter,
         };
         std::map<odometry_frameid_t, RawSourcePose> last_raw_pose_by_source;
 
+        /// Newest stamp of a reading of any input, and the stamp of the reading
+        /// that ended the latest gap longer than max_time_to_use_velocity_model
+        /// in all of them (see prediction_twist_cov_from_residuals()).
+        std::optional<mrpt::Clock::time_point> newest_input_stamp;
+        std::optional<mrpt::Clock::time_point> last_input_gap_end;
+
         /// Per odometry source: running mean of the squared one-step prediction
         /// error per unit time squared, in twist order (vx vy vz wx wy wz).
         struct PredictionResiduals
@@ -957,6 +963,9 @@ class StateEstimationSmoother : public mola::NavStateFilter,
 
     /// Records the stamp of a reading of any input other than fuse_pose().
     void note_input_stamp(const std::string& source, const mrpt::Clock::time_point& t);
+
+    /// Records the stamp of a reading of any input, for State::last_input_gap_end.
+    void note_input_locked(const mrpt::Clock::time_point& t);
 
     /// False if a fuse_pose() reading must be dropped for its stamp, see
     /// Parameters::pose_max_lead_time; otherwise, its stamp is recorded.
