@@ -1314,6 +1314,56 @@ bool StateEstimationSmoother::transform_frame(const mrpt::poses::CPose3D& b)
     return false;
 }
 
+void StateEstimationSmoother::merge_closed_segments_locked()
+{
+    // A full reset redefines {map}, but an odometry frame goes on across it,
+    // with the frame changes the front end applied since: where that frame sits
+    // in the {map} of a segment and in the current one relates the two. Its
+    // first estimate in the current {map} is the one valid at the reset, so the
+    // segment joins the current trajectory with no step there, and every frame
+    // then serves both through the same transforms.
+    for (auto itSeg = finalizedSegments_.begin(); itSeg != finalizedSegments_.end();)
+    {
+        std::optional<mrpt::poses::CPose3D> segToCurrentMap;
+        for (const auto& [name, T_seg] : itSeg->T_frame_wrt_map)
+        {
+            const auto itId = state_.known_odom_frames.find_key(name);
+            if (itId == state_.known_odom_frames.getDirectMap().end())
+            {
+                continue;
+            }
+            // A name is not a source: after the reset it may belong to the wheel
+            // odometry where it was a pose source's, or the reverse, and each
+            // source has its own origin.
+            const bool wasWheels = itSeg->wheelsFrame && *itSeg->wheelsFrame == name;
+            const bool isWheels =
+                state_.wheels_odometry_frame && *state_.wheels_odometry_frame == name;
+            if (wasWheels != isWheels)
+            {
+                continue;
+            }
+            if (const auto itNow = state_.last_estimated_frames.find(itId->second);
+                itNow != state_.last_estimated_frames.end())
+            {
+                segToCurrentMap = itNow->second.mean + itSeg->frameChange + (-T_seg);
+                break;
+            }
+        }
+        if (!segToCurrentMap)
+        {
+            // No odometry frame relates them yet: served as closed, see
+            // estimated_trajectory().
+            ++itSeg;
+            continue;
+        }
+        for (const auto& [t, p] : itSeg->poses)
+        {
+            finalizedTrajectory_.insert(t, (*segToCurrentMap + mrpt::poses::CPose3D(p)).asTPose());
+        }
+        itSeg = finalizedSegments_.erase(itSeg);
+    }
+}
+
 void StateEstimationSmoother::reset_locked(bool keepFrames)
 {
     // A frame change that could not be applied leaves the kept frames out of
@@ -1359,12 +1409,15 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
             }
         }
     }
+    const auto segmentWheelsFrame =
+        state_.wheels_odometry_frame ? state_.wheels_odometry_frame : keptWheelsFrame_;
 
     std::optional<KeptGeoReference> keptGeoReference;
     if (!keepFrames)
     {
         mapDefinedBeforeReset_ = false;
         keptOdomFrames_.clear();
+        keptWheelsFrame_.reset();
         keptEnuToMap_.reset();
     }
     else if (mapDefinedBeforeReset_ && !state_.last_solved_T_enu_to_map.has_value())
@@ -1376,6 +1429,7 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
             "scratch instead");
         mapDefinedBeforeReset_ = false;
         keptOdomFrames_.clear();
+        keptWheelsFrame_.reset();
         keptEnuToMap_.reset();
     }
     else if (state_.gtsam && !state_.stamp2frame_index.empty())
@@ -1404,6 +1458,10 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
             {
                 keptOdomFrames_[name] = it->second.mean;
             }
+        }
+        if (state_.wheels_odometry_frame)
+        {
+            keptWheelsFrame_ = state_.wheels_odometry_frame;
         }
         // An estimated geo-reference that had converged relates ENU to {map},
         // which this reset keeps: it stays, if the first solve after it
@@ -1447,6 +1505,7 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
             FinalizedSegment seg;
             seg.poses           = std::move(finalizedTrajectory_);
             seg.T_frame_wrt_map = std::move(segmentAnchors);
+            seg.wheelsFrame     = segmentWheelsFrame;
             if (pendingFrameChange_)
             {
                 seg.frameChange = *pendingFrameChange_;
@@ -3378,7 +3437,8 @@ std::optional<mrpt::poses::CPose3DInterpolator> StateEstimationSmoother::estimat
         return T_frame_wrt_map ? (pInMap - *T_frame_wrt_map).asTPose() : pInMap.asTPose();
     };
 
-    // Segments closed by a full reset: in their own {map}, through the
+    // Segments closed by a full reset and not yet carried into the current {map}
+    // (see merge_closed_segments_locked()): in their own {map}, through the
     // transforms valid when each was closed.
     for (const auto& seg : finalizedSegments_)
     {
@@ -4915,6 +4975,10 @@ void StateEstimationSmoother::solve_locked()
             }
             state_.gtsam->odomFrameCovPending[odomFrameIdx] = T_map2_odom_i;
         }
+    }
+    if (params_.keep_finalized_trajectory && !finalizedSegments_.empty())
+    {
+        merge_closed_segments_locked();
     }
 
     if (NAVSTATE_PRINT_FG)
