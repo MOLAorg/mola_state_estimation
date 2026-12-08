@@ -21,6 +21,7 @@
 
 #include <mola_state_estimation_smoother/StateEstimationSmoother.h>
 #include <mrpt/obs/CObservationIMU.h>
+#include <mrpt/poses/Lie/SO.h>
 #include <mrpt/system/os.h>
 
 #include <Eigen/Dense>  // required by mrpt's matrix accessors
@@ -28,6 +29,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -393,6 +395,62 @@ void test_reset_mid_run(
     }
 }
 
+// The trajectory served in an odometry frame must be the {map} one through a
+// single transform (the latest one), and continuous across any reset: between
+// consecutive keyframes it moves as the source did (published: the source's
+// poses by stamp, in any one frame of its own), within the given bounds.
+void assert_one_continuous_trajectory(
+    mola::state_estimation_smoother::StateEstimationSmoother& nav, const std::string& odomFrame,
+    const std::map<double, mrpt::poses::CPose3D>& published, double maxStepErr,
+    double maxStepRotErr)
+{
+    const auto inOdom = nav.estimated_trajectory(
+        mrpt::Clock::time_point::min(), mrpt::Clock::time_point::max(), odomFrame);
+    const auto inMap = nav.estimated_trajectory(
+        mrpt::Clock::time_point::min(), mrpt::Clock::time_point::max(), "map");
+    ASSERT_(inOdom.has_value() && inMap.has_value());
+    ASSERT_EQUAL_(inOdom->size(), inMap->size());
+
+    const auto publishedAt = [&](double t)
+    {
+        const auto it = published.lower_bound(t - 1e-6);
+        ASSERT_(it != published.end());
+        ASSERT_NEAR_(it->first, t, 1e-6);
+        return it->second;
+    };
+
+    std::optional<mrpt::poses::CPose3D> T_first;
+    std::optional<double>               prevT;
+    mrpt::poses::CPose3D                prevPose;
+    for (auto itO = inOdom->begin(), itM = inMap->begin(); itO != inOdom->end(); ++itO, ++itM)
+    {
+        ASSERT_(itO->first == itM->first);
+        const double tt = mrpt::Clock::toDouble(itO->first);
+        const auto   p  = mrpt::poses::CPose3D(itO->second);
+        // odom = T (+) map, with the same T for every keyframe:
+        const auto T = p + (-mrpt::poses::CPose3D(itM->second));
+        if (!T_first)
+        {
+            T_first = T;
+        }
+        const auto dT = T - *T_first;
+        ASSERT_LT_(dT.translation().norm(), 1e-4);
+        ASSERT_LT_(mrpt::poses::Lie::SO<3>::log(dT.getRotationMatrix()).norm(), 1e-4);
+
+        if (prevT)
+        {
+            ASSERT_LT_(tt - *prevT, 1.5 * DT);
+            const auto served = p - prevPose;
+            const auto source = publishedAt(tt) - publishedAt(*prevT);
+            const auto err    = served - source;
+            ASSERT_LT_(err.translation().norm(), maxStepErr);
+            ASSERT_LT_(mrpt::poses::Lie::SO<3>::log(err.getRotationMatrix()).norm(), maxStepRotErr);
+        }
+        prevT    = tt;
+        prevPose = p;
+    }
+}
+
 // A full reset mid-run defines {map} again at the first pose after it, so the
 // odometry frame sits elsewhere in the new {map}. The keyframes finalized
 // before the reset must still come out where the front end put them: in the
@@ -479,6 +537,74 @@ void test_full_reset_keeps_earlier_poses(unsigned resetMotionCalls, unsigned fra
     }
     ASSERT_NEAR_(mrpt::Clock::toDouble(traj->begin()->first), 0.0, 1e-6);
     ASSERT_GT_(mrpt::Clock::toDouble(traj->rbegin()->first), (resetsAt.back() + 1) * DT);
+
+    // {map} is redefined at each reset, but the outputs in it and in the
+    // odometry frame are one and the same trajectory:
+    std::map<double, mrpt::poses::CPose3D> published;
+    for (unsigned i = 0; i < N_POSES; i++)
+    {
+        published[i * DT] = inOdom(i * DT);
+    }
+    assert_one_continuous_trajectory(nav, "odom", published, 0.01, 0.2_deg);
+}
+
+// A pose source fused as increments whose attitude drifts, while an absolute
+// source in {map} holds the vehicle on its true path: the odometry frame turns
+// with respect to {map} along the run, so its transform at a full reset is not
+// the latest one. The keyframes finalized before the reset must still form one
+// trajectory with the later ones, in {map} and in the odometry frame, with no
+// step at the reset, after a frame change or not. The drift is about two axes:
+// half of it in pitch.
+void test_drifting_odometry_frame(bool withReset, bool withFrameChange)
+{
+    mola::state_estimation_smoother::StateEstimationSmoother nav;
+    nav.initialize(mrpt::containers::yaml::FromText(params_with(true)));
+
+    constexpr unsigned N          = 100;
+    constexpr unsigned RESET_AT   = N / 2;
+    constexpr double   DRIFT_RATE = 3.0_deg;  // [rad/s]
+    const auto mapCov = mrpt::math::CMatrixDouble66(mrpt::math::CMatrixDouble66::Identity() * 1e-6);
+    const auto odomCov =
+        mrpt::math::CMatrixDouble66(mrpt::math::CMatrixDouble66::Identity() * 1e-4);
+    const auto change =
+        mrpt::poses::CPose3D::FromXYZYawPitchRoll(0.5, -0.2, 0.1, -2.0_deg, -4.0_deg, 6.0_deg);
+
+    // The front end's frame changes so far, and its dead-reckoned poses before
+    // any of them, by stamp:
+    auto                                   frame = mrpt::poses::CPose3D::Identity();
+    auto                                   odom  = mrpt::poses::CPose3D::Identity();
+    std::map<double, mrpt::poses::CPose3D> published;
+    for (unsigned i = 0; i < N; i++)
+    {
+        const double t = i * DT;
+        if (i > 0)
+        {
+            odom = odom + mrpt::poses::CPose3D::FromXYZYawPitchRoll(
+                              SPEED * DT, 0, 0, DRIFT_RATE * DT, 0.5 * DRIFT_RATE * DT, 0);
+        }
+        if (withReset && i == RESET_AT)
+        {
+            if (withFrameChange)
+            {
+                ASSERT_(!nav.transform_frame(change));
+                frame = change + frame;
+            }
+            nav.reset();
+        }
+        published[t]     = odom;
+        const auto stamp = mrpt::Clock::fromDouble(t);
+        const auto truth =
+            mrpt::poses::CPose3D::FromXYZYawPitchRoll(SPEED * t, 0, 0, 0.0_deg, 0.0_deg, 0.0_deg);
+        nav.fuse_pose(stamp, mrpt::poses::CPose3DPDFGaussian(truth, mapCov), "map");
+        nav.fuse_pose(stamp, mrpt::poses::CPose3DPDFGaussian(frame + odom, odomCov), "odom");
+        (void)nav.estimated_navstate(stamp, "odom");
+    }
+    ASSERT_EQUAL_(nav.solve_failures(), 0U);
+
+    // The smoother follows the {map} source, which turns DRIFT_RATE * DT less
+    // than the drifting source per step: a few millimeters at this speed, far
+    // below the step the transform at the reset would leave against the latest.
+    assert_one_continuous_trajectory(nav, "odom", published, 0.02, 1.0_deg);
 }
 
 // A LiDAR-inertial configuration: IMU preintegration between the pose keyframes.
@@ -629,6 +755,10 @@ int main(int argc, char** argv)
          [] { test_full_reset_keeps_earlier_poses(1, 1); }},
         {"two_frame_changes_keep_earlier_poses", [] { test_full_reset_keeps_earlier_poses(0, 2); }},
         {"unknown_frame", &test_unknown_frame},
+        {"drifting_odometry_frame", [] { test_drifting_odometry_frame(false, false); }},
+        {"drifting_odometry_frame_full_reset", [] { test_drifting_odometry_frame(true, false); }},
+        {"drifting_odometry_frame_change_then_reset",
+         [] { test_drifting_odometry_frame(true, true); }},
         {"tail_solved_without_final_query", [] { test_tail_solved_without_final_query(false); }},
         {"tail_solved_without_final_query_lio", [] { test_tail_solved_without_final_query(true); }},
     };

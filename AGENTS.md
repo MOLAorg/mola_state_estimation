@@ -322,8 +322,11 @@ Other behavior:
   only those holding a pose or odometry observation (`State::pose_keyframes`);
   IMU-, twist- or GNSS-only keyframes are left out, their attitude is poorly observed.
   A full reset (or a `reset_motion()` falling back to one) closes a segment
-  (`finalizedSegments_`) with the odometry-frame transforms valid then; earlier
-  keyframes are served through those, not through the latest ones. A frame change
+  (`finalizedSegments_`) with the odometry-frame transforms valid then. At the first
+  solve that estimates one of those frames in the new {map},
+  `merge_closed_segments_locked()` carries the segment into it through that frame,
+  so every output frame sees one trajectory with no step at the reset; until then
+  it is served through the reset-time transforms. A frame change
   `transform_frame()` could not apply (it still returns false) is applied by the
   next reset to every segment, and a `reset_motion()` right after it becomes full.
 - `estimated_navstate()` returns empty, instead of throwing, while the graph

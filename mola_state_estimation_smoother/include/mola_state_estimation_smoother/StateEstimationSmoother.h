@@ -338,13 +338,17 @@ class StateEstimationSmoother : public mola::NavStateFilter,
      *  in the window, use the latest one.
      *
      *  A full reset redefines {map} and where each odometry frame sits in it.
-     *  The keyframes finalized before it keep the transforms valid then: an
-     *  odometry frame known at the reset serves them through its estimate at
-     *  that moment (a frame unknown then, through its latest one), and every
-     *  frame change that transform_frame() received after them is applied to
-     *  them, as the front end applies it to its own poses. In {map} they stay
-     *  in the {map} of their own segment, with those changes applied; in ENU
-     *  they use the latest T_enu_to_map, as before.
+     *  Once an odometry frame known at the reset is estimated in the new {map},
+     *  the keyframes finalized before it are carried into that {map} through
+     *  the frame (as of the reset in the old {map}, with every frame change
+     *  that transform_frame() received after them, as the front end applies it
+     *  to its own poses), and are served as the others from then on: one
+     *  trajectory, with no step at the reset, in every frame. Until then they
+     *  keep the transforms valid at the reset: an odometry frame known then
+     *  serves them through its estimate at that moment (a frame unknown then,
+     *  through its latest one), with those frame changes applied. In {map}
+     *  they stay in the {map} of their own segment, with those changes
+     *  applied; in ENU they use the latest T_enu_to_map.
      */
     [[nodiscard]] std::optional<mrpt::poses::CPose3DInterpolator> estimated_trajectory(
         const mrpt::Clock::time_point& start_time, const mrpt::Clock::time_point& end_time,
@@ -828,7 +832,8 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     mrpt::poses::CPose3DInterpolator finalizedTrajectory_;
     /// Keyframes finalized before a full reset, which redefines {map} and the
     /// odometry frames in it: each segment keeps the transforms valid when it
-    /// was closed, to serve its poses in another frame.
+    /// was closed, to serve its poses in another frame, until
+    /// merge_closed_segments_locked() carries it into the current {map}.
     struct FinalizedSegment
     {
         /// In the {map} of this segment.
@@ -1003,6 +1008,10 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     // ---- _locked variants: assume stateMutex_ is already held by the caller ----
     /// keepFrames: see reset_motion().
     void reset_locked(bool keepFrames);
+    /// Moves the keyframes of closed segments into finalizedTrajectory_, in the
+    /// current {map}, once an odometry frame known at their reset is estimated
+    /// in it.
+    void merge_closed_segments_locked();
     void reinitialize_gtsam_locked();
     void fuse_pose_locked(
         const mrpt::Clock::time_point& timestamp, const mrpt::poses::CPose3DPDFGaussian& pose,
