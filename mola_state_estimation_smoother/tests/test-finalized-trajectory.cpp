@@ -21,6 +21,7 @@
 
 #include <mola_state_estimation_smoother/StateEstimationSmoother.h>
 #include <mrpt/obs/CObservationIMU.h>
+#include <mrpt/obs/CObservationOdometry.h>
 #include <mrpt/poses/Lie/SO.h>
 #include <mrpt/system/os.h>
 
@@ -607,6 +608,57 @@ void test_drifting_odometry_frame(bool withReset, bool withFrameChange)
     assert_one_continuous_trajectory(nav, "odom", published, 0.02, 1.0_deg);
 }
 
+// A wheel odometry labeled as the frame of a pose source is fused in a frame of
+// its own. A full reset frees that name, and the wheel odometry takes it if it
+// is the first to come back: the keyframes finalized before the reset must not
+// be joined to the new ones through that name then, since it was another
+// source's, with another origin.
+void test_same_named_sources_full_reset()
+{
+    mola::state_estimation_smoother::StateEstimationSmoother nav;
+    nav.initialize(mrpt::containers::yaml::FromText(params_with(true)));
+
+    constexpr unsigned N           = 100;
+    constexpr unsigned RESET_AT    = N / 2;
+    constexpr unsigned WHEELS_ONLY = 10;  // steps after the reset
+    const auto cov = mrpt::math::CMatrixDouble66(mrpt::math::CMatrixDouble66::Identity() * 1e-4);
+    const auto wheelsOrigin = mrpt::poses::CPose2D(7.0, -3.0, 40.0_deg);
+
+    std::map<double, mrpt::poses::CPose3D> published;
+    for (unsigned i = 0; i < N; i++)
+    {
+        const double t        = i * DT;
+        const auto   wheelsAt = [&](double tt)
+        {
+            mrpt::obs::CObservationOdometry o;
+            o.timestamp   = mrpt::Clock::fromDouble(tt);
+            o.sensorLabel = "wheels";
+            o.odometry    = wheelsOrigin + mrpt::poses::CPose2D(SPEED * tt, 0, 0);
+            return o;
+        };
+        if (i == RESET_AT)
+        {
+            nav.reset();
+            // Fused as increments: an earlier reading, so the one at this stamp
+            // already makes a keyframe.
+            nav.fuse_odometry(wheelsAt(t - 0.5 * DT), "odom");
+        }
+        const auto stamp = mrpt::Clock::fromDouble(t);
+        const auto p =
+            mrpt::poses::CPose3D::FromXYZYawPitchRoll(SPEED * t, 0, 0, 0.0_deg, 0.0_deg, 0.0_deg);
+        published[t] = p;
+        if (i < RESET_AT || i >= RESET_AT + WHEELS_ONLY)
+        {
+            nav.fuse_pose(stamp, mrpt::poses::CPose3DPDFGaussian(p, cov), "odom");
+        }
+        nav.fuse_odometry(wheelsAt(t), "odom");
+        (void)nav.estimated_navstate(stamp, "odom");
+    }
+    ASSERT_EQUAL_(nav.solve_failures(), 0U);
+
+    assert_one_continuous_trajectory(nav, "odom", published, 0.02, 1.0_deg);
+}
+
 // A LiDAR-inertial configuration: IMU preintegration between the pose keyframes.
 std::string lio_params()
 {
@@ -759,6 +811,7 @@ int main(int argc, char** argv)
         {"drifting_odometry_frame_full_reset", [] { test_drifting_odometry_frame(true, false); }},
         {"drifting_odometry_frame_change_then_reset",
          [] { test_drifting_odometry_frame(true, true); }},
+        {"same_named_sources_full_reset", &test_same_named_sources_full_reset},
         {"tail_solved_without_final_query", [] { test_tail_solved_without_final_query(false); }},
         {"tail_solved_without_final_query_lio", [] { test_tail_solved_without_final_query(true); }},
     };

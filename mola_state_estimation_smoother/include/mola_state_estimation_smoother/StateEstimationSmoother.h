@@ -840,6 +840,9 @@ class StateEstimationSmoother : public mola::NavStateFilter,
         mrpt::poses::CPose3DInterpolator poses;
         /// T_frame_wrt_map of each odometry frame known at the reset, by name.
         std::map<std::string, mrpt::poses::CPose3D> T_frame_wrt_map;
+        /// Which of those frames was the wheel odometry's, if any: after the
+        /// reset its name may go to another source.
+        std::optional<std::string> wheelsFrame;
         /// Frame changes received by transform_frame() since its keyframes
         /// were recorded, composed.
         mrpt::poses::CPose3D frameChange;
@@ -879,6 +882,8 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     /// the last reset that kept the frames: a frame created again starts
     /// anchored there.
     std::map<std::string, mrpt::poses::CPose3D> keptOdomFrames_;
+    /// Which of keptOdomFrames_ is the wheel odometry's, if any.
+    std::optional<std::string> keptWheelsFrame_;
     /// Rotation of T_enu_to_map kept by reset_motion(): the leveling that
     /// preintegration used, with the azimuth as last solved. Leveling again
     /// while moving would read the vehicle's own acceleration as gravity.

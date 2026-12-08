@@ -1332,6 +1332,16 @@ void StateEstimationSmoother::merge_closed_segments_locked()
             {
                 continue;
             }
+            // A name is not a source: after the reset it may belong to the wheel
+            // odometry where it was a pose source's, or the reverse, and each
+            // source has its own origin.
+            const bool wasWheels = itSeg->wheelsFrame && *itSeg->wheelsFrame == name;
+            const bool isWheels =
+                state_.wheels_odometry_frame && *state_.wheels_odometry_frame == name;
+            if (wasWheels != isWheels)
+            {
+                continue;
+            }
             if (const auto itNow = state_.last_estimated_frames.find(itId->second);
                 itNow != state_.last_estimated_frames.end())
             {
@@ -1399,12 +1409,15 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
             }
         }
     }
+    const auto segmentWheelsFrame =
+        state_.wheels_odometry_frame ? state_.wheels_odometry_frame : keptWheelsFrame_;
 
     std::optional<KeptGeoReference> keptGeoReference;
     if (!keepFrames)
     {
         mapDefinedBeforeReset_ = false;
         keptOdomFrames_.clear();
+        keptWheelsFrame_.reset();
         keptEnuToMap_.reset();
     }
     else if (mapDefinedBeforeReset_ && !state_.last_solved_T_enu_to_map.has_value())
@@ -1416,6 +1429,7 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
             "scratch instead");
         mapDefinedBeforeReset_ = false;
         keptOdomFrames_.clear();
+        keptWheelsFrame_.reset();
         keptEnuToMap_.reset();
     }
     else if (state_.gtsam && !state_.stamp2frame_index.empty())
@@ -1444,6 +1458,10 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
             {
                 keptOdomFrames_[name] = it->second.mean;
             }
+        }
+        if (state_.wheels_odometry_frame)
+        {
+            keptWheelsFrame_ = state_.wheels_odometry_frame;
         }
         // An estimated geo-reference that had converged relates ENU to {map},
         // which this reset keeps: it stays, if the first solve after it
@@ -1487,6 +1505,7 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
             FinalizedSegment seg;
             seg.poses           = std::move(finalizedTrajectory_);
             seg.T_frame_wrt_map = std::move(segmentAnchors);
+            seg.wheelsFrame     = segmentWheelsFrame;
             if (pendingFrameChange_)
             {
                 seg.frameChange = *pendingFrameChange_;
