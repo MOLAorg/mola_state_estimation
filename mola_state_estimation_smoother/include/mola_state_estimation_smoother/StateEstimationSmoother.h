@@ -198,11 +198,7 @@ class StateEstimationSmoother : public mola::NavStateFilter,
      * comes next applies it to every keyframe recorded until then. A
      * reset_motion() right after it falls back to a full reset, since kept
      * frames would not match the poses fused next. */
-#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_TRANSFORM_FRAME)
     bool transform_frame(const mrpt::poses::CPose3D& b) override;
-#else
-    bool transform_frame(const mrpt::poses::CPose3D& b);
-#endif
 
 #if defined(MOLA_SMOOTHER_HAS_IMU_BIAS_SOURCE)
     /** \name ImuBiasSource (with `imu_bias_tracking`)

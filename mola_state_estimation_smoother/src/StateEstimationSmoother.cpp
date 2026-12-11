@@ -70,18 +70,11 @@
 #include <mola_gtsam_factors/imu_helpers.h>
 #include <mola_gtsam_factors/imu_preintegration.h>
 #include <mola_gtsam_factors/mrpt_gtsam_compat.h>
+#include <mola_imu_preintegration/ImuAverager.h>
 
 #include <deque>
 #include <regex>
 #include <set>
-
-#if __has_include(<mola_imu_preintegration/ImuAverager.h>)
-#include <mola_imu_preintegration/ImuAverager.h>
-/** Feature macro: mola_imu_preintegration provides mola::imu::ImuAverager, used
- *  to average IMU readings when decimating them (imu_min_sample_period). Older
- *  releases fall back to keeping one raw reading per period. */
-#define MOLA_SMOOTHER_HAS_IMU_AVERAGER 1
-#endif
 
 #include "FastPredictor.h"
 #include "GyroHistory.h"
@@ -119,26 +112,12 @@ struct mola::state_estimation_smoother::StateEstimationSmoother::ImuDecimator
         const mrpt::obs::CObservationIMU& imu, double period)
     {
         auto& s = bySensor[imu.sensorLabel];
-#if defined(MOLA_SMOOTHER_HAS_IMU_AVERAGER)
         return s.averager.add(imu, period);
-#else
-        if (period > 0 && s.lastStamp.has_value() &&
-            mrpt::system::timeDifference(*s.lastStamp, imu.timestamp) < period)
-        {
-            return std::nullopt;
-        }
-        s.lastStamp = imu.timestamp;
-        return imu;
-#endif
     }
 
     struct PerSensor
     {
-#if defined(MOLA_SMOOTHER_HAS_IMU_AVERAGER)
         mola::imu::ImuAverager averager;
-#else
-        std::optional<mrpt::Clock::time_point> lastStamp;
-#endif
     };
     std::map<std::string, PerSensor> bySensor;
 };
@@ -836,16 +815,6 @@ void StateEstimationSmoother::initialize(const mrpt::containers::yaml& cfg)
                 params_.imu_preintegration.sensor_label_re.c_str(), e.what());
         }
     }
-
-#if !defined(MOLA_SMOOTHER_HAS_IMU_AVERAGER)
-    if (params_.imu_min_sample_period > 0)
-    {
-        MRPT_LOG_WARN(
-            "Built against a mola_imu_preintegration without ImuAverager: "
-            "imu_min_sample_period keeps one raw IMU reading per period instead of "
-            "averaging them, so platform vibration may alias into the IMU factors.");
-    }
-#endif
 
     if (auto vizMods = ExecutableBase::findService<mola::VizInterface>(); !vizMods.empty())
     {

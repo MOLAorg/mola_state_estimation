@@ -23,8 +23,8 @@
   <buildtool_depend>ament_cmake</buildtool_depend>
 
   <depend>mola_common</depend>
-  <depend>mola_kernel</depend>
-  <depend>mola_imu_preintegration</depend>
+  <depend version_gte="3.2.0">mola_kernel</depend> <!-- NavStateFilter::transform_frame() -->
+  <depend version_gte="3.0.1">mola_imu_preintegration</depend> <!-- ImuAverager -->
   <depend>mola_gtsam_factors</depend>
 
   <depend>mrpt_obs</depend>
