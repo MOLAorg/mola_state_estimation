@@ -2,8 +2,8 @@
 Changelog for package mola_state_estimation_smoother
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+3.6.0 (2026-12-11)
+------------------
 * Smoother: predictions integrate the gyroscope up to imu_propagation_max_time (default 3 s) across gaps of the other inputs, and the prediction covariance covers the velocity over a gap in every input (`#138 <https://github.com/MOLAorg/mola_state_estimation/issues/138>`_, `#139 <https://github.com/MOLAorg/mola_state_estimation/issues/139>`_, `#142 <https://github.com/MOLAorg/mola_state_estimation/issues/142>`_)
 * Smoother: optional separate tilt sigma for odometry increments; the tilt/yaw increment covariance dead-reckons the attitude across keyframes not solved yet (`#140 <https://github.com/MOLAorg/mola_state_estimation/issues/140>`_)
 * Smoother: serve the preintegration IMU biases to other modules by default (ImuBiasSource) (`#137 <https://github.com/MOLAorg/mola_state_estimation/issues/137>`_)
