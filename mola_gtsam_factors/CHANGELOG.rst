@@ -2,6 +2,11 @@
 Changelog for package mola_gtsam_factors
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* mrpt_gtsam_compat.h only aliases the mrpt::gtsam_wrappers conversions: requires MRPT >= 3.6.2 (`#144 <https://github.com/MOLAorg/mola_state_estimation/issues/144>`_)
+* Contributors: Jose Luis Blanco-Claraco
+
 3.5.0 (2026-12-01)
 ------------------
 
