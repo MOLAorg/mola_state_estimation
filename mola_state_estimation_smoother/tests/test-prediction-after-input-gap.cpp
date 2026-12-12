@@ -194,17 +194,18 @@ void test_prediction_after_gap(bool asyncBackend)
     for (const double gap : {GAP, 2 * GAP})
     {
         // First pose after the gap, the prediction's anchor:
-        const double tFirst = T_GAP_START + gap;
+        const double tGapEnd = T_GAP_START + gap;
 
         // The platform stops during the gap: the prediction is off, and its
         // stated uncertainty must cover that.
         const auto stop =
-            must_run(asyncBackend, Motion::GapStopping, gap, tFirst, "stops in the gap");
+            must_run(asyncBackend, Motion::GapStopping, gap, tGapEnd, "stops in the gap");
         ASSERT_LT_(std::abs(stop.errX), 3.0 * stop.sigmaX);
 
         // It keeps moving: the prediction is loose too, since nothing observed
         // the velocity over the gap.
-        const auto mov = must_run(asyncBackend, Motion::GapMoving, gap, tFirst, "moves in the gap");
+        const auto mov =
+            must_run(asyncBackend, Motion::GapMoving, gap, tGapEnd, "moves in the gap");
         ASSERT_LT_(std::abs(mov.errX), 3.0 * mov.sigmaX);
         ASSERT_GT_(mov.sigmaX, 3.0 * ref.sigmaX);
     }
