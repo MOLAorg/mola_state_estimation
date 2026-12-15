@@ -97,8 +97,11 @@ mola_add_executable(
 
 # -----------------------
 # define tests:
-enable_testing()
-add_subdirectory(tests)
+option(BUILD_TESTING "Build unit tests" ON)
+if(BUILD_TESTING)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
 
 # -----------------------------------------------------------------------------
 #  ROS2
