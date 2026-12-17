@@ -85,6 +85,7 @@ mola_add_library(
     mrpt::mrpt_poses
   #PRIVATE_LINK_LIBRARIES
   CMAKE_DEPENDENCIES
+    GTSAM
     mrpt_poses
 )
 
