@@ -704,6 +704,8 @@ class StateEstimationSmoother : public mola::NavStateFilter,
 
         /// Flag to track if we've already published the estimated geo-ref
         bool estimated_georef_published = false;
+        /// Whether that publication was already logged at INFO level
+        bool estimated_georef_logged = false;
 
         // To be built from parameters strings when changed.
         RegexCache do_process_imu_labels_re;

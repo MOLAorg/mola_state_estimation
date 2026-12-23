@@ -361,7 +361,11 @@ Other behavior:
   `{enu}` (`vehicle_enu_sigmas_locked()`, joint marginal of `T_enu_to_map` and `T(k)`)
   instead of both marginals, which grow without bound when no odometry frame anchors
   `{map}` (wheel odometry only). `georef_track_after_convergence`: once converged, keep
-  updating and publishing the geo-reference even if those marginals grow. With an estimated geo-reference, the published `LocalizationUpdate::enu_position_cov` is that joint vehicle position covariance in `{enu}` (refreshed once per second of data; consumers such as the ROS 2 `geo_fix` use it instead of composing the two marginals, which grows with the distance to the `{map}` origin). Until something places the vehicle in `{map}`
+  updating and publishing the geo-reference even if those marginals grow. `LocalizationUpdate::enu_position_cov`
+  is that joint position covariance (once per second of data, one joint marginal per
+  solve shared with convergence and GNSS gate), only while the solve updates the
+  published geo-reference and for 3 s at most; the ROS 2 `geo_fix` composes the
+  marginals otherwise. Until something places the vehicle in `{map}`
   (a `{map}` anchor or pose, the first-pose pin, `odomFrameAnchor`, or GNSS through a
   fixed geo-reference), solving is deferred (up to one window). When `{map}` is observed only in
   part, `odomFrameAnchor` keeps pinning the rest of that odometry frame: with
