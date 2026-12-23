@@ -105,6 +105,7 @@ struct Scenario
     std::string          kernel{};  //!< gnss_robust_kernel (empty: the default)
     unsigned int         updateSteps = 0;  //!< additional_isam2_update_steps (0: the default)
     std::vector<double>  resetAt{};  //!< reset_motion() at these times [s]
+    std::vector<double>  resetAfterFixAt{};  //!< same, right after a low-cost fix [s]
 };
 
 struct Result
@@ -264,6 +265,13 @@ Result run(const Scenario& sc)
             }
             est.fuse_gnss(makeFix(
                 "lowcost", LOWCOST_ANTENNA, noisy(p, LOWCOST_SIGMA), t, sc.reportedSigma, 1));
+            for (const double tr : sc.resetAfterFixAt)
+            {
+                if (std::abs(t - tr) < 0.5 * IMU_PERIOD)
+                {
+                    est.reset_motion();
+                }
+            }
         }
         if (i % nGnssSteps == nGnssSteps / 2 && gnssOn && t < sc.rtkUntil)
         {
@@ -542,6 +550,16 @@ void test_resets_keep_bias_uncertainty()
 #if defined(MOLA_KERNEL_LOCALIZATION_UPDATE_HAS_ENU_POSITION_COV)
     ASSERT_GT_(r.enuSigmaXY, 0.8 * biasSigma);
 #endif
+
+    // Also with a reset between the first fix after a reset and its solve:
+    Scenario sc2{
+        "low-cost alone, bias state, reset_motion() at 50.5 s and after the next fix", biasSigma,
+        -1};
+    sc2.resetAt         = {50.5};
+    sc2.resetAfterFixAt = {51.0};
+    const auto r2       = run(sc2);
+    ASSERT_LT_(r2.finalHorizErr, 3.0);
+    ASSERT_GT_(r2.georefSigmaXY, 0.8 * biasSigma);
 }
 
 }  // namespace

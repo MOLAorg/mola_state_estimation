@@ -542,6 +542,8 @@ struct StateEstimationSmoother::GtsamImpl
     /// Receivers whose bias, before a reset_motion() that kept the geo-reference,
     /// is already in its marginal: their restarted chains get no horizontal prior.
     std::set<std::string> gnssBiasInKeptGeoref;
+    /// Those of them whose chain has started again since
+    std::set<std::string> gnssBiasRestartedInKeptGeoref;
 
     /** Once {map} is observed only in part, pins what nothing observes yet of
      *  the odometry frame `odomFrameAnchorKey`: its orientation if {map} is
@@ -1492,7 +1494,7 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
                 }
             }
             // Receivers whose bias prior that marginal holds: those solved at least
-            // once, and those still pending from an earlier reset.
+            // once, and those kept by an earlier reset.
             keptGeoReference->gnssBiasLabels = state_.gtsam->gnssBiasInKeptGeoref;
             for (const auto& chain : state_.gtsam->gnssBiasChains)
             {
@@ -2388,7 +2390,9 @@ std::optional<uint64_t> StateEstimationSmoother::gnss_bias_variable_locked(
         }
         g.newFactors.push_back(gm.link(*prevKey, key, dt));
     }
-    else if (g.gnssBiasInKeptGeoref.erase(label) > 0)
+    else if (
+        g.gnssBiasInKeptGeoref.count(label) > 0 &&
+        g.gnssBiasRestartedInKeptGeoref.insert(label).second)
     {
         // First variable after a reset that kept the geo-reference, whose marginal
         // already holds this prior (see check_kept_geo_reference_locked()): only a
