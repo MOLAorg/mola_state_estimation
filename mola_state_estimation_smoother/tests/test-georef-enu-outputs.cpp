@@ -20,7 +20,8 @@
  *         keyframes finalized in the very solve where the geo-reference
  *         appears, since the vehicle first stands still for longer than the
  *         sliding window),
- *         get_geo_reference() and the YAML file written on request.
+ *         get_geo_reference(), the published vehicle position covariance in ENU
+ *         and the YAML file written on request.
  *         A fix stamped 40 ms away from its keyframe at 10 m/s is 0.4 m away
  *         from it, so a wrong time offset sign shows up as a large ENU error.
  * @author Jose Luis Blanco Claraco
@@ -40,6 +41,7 @@
 #include <cmath>
 #include <iostream>
 #include <optional>
+#include <vector>
 
 namespace
 {
@@ -53,7 +55,7 @@ constexpr double STILL_TIME  = 6.0;  // [s] longer than the sliding window
 constexpr double DRIVE_TIME  = 30.0;  // [s]
 constexpr double SPEED       = 10.0;  // [m/s]
 constexpr double POSE_NOISE  = 0.002;  // [m], [rad]
-constexpr double GNSS_SIGMA  = 0.03;  // [m]
+constexpr double GNSS_SIGMA  = 0.03;  // [m] (below the default sigma floor)
 constexpr double HEADING_DEG = 147.0;  // initial vehicle azimuth (ENU yaw)
 constexpr double MAX_ENU_ERR = 0.25;  // [m]
 
@@ -75,6 +77,9 @@ params:
     estimate_geo_reference: true
     convergence_max_position_sigma: 1.0
     convergence_max_orientation_sigma_deg: 5.0
+    # Keep the published geo-reference up to date (and with it, the joint ENU
+    # position covariance of the vehicle):
+    georef_track_after_convergence: true
     keep_finalized_trajectory: true
     async_backend: false
 )###";
@@ -105,7 +110,8 @@ mrpt::topography::TGeodeticCoords toGeodetic(
 }
 
 mrpt::obs::CObservationGPS gnss(
-    const mrpt::topography::TGeodeticCoords& origin, const mrpt::math::TPoint3D& enu, double t)
+    const mrpt::topography::TGeodeticCoords& origin, const mrpt::math::TPoint3D& enu, double t,
+    double sigmaE, double sigmaN)
 {
     const auto geo = toGeodetic(origin, enu);
 
@@ -122,7 +128,7 @@ mrpt::obs::CObservationGPS gnss(
     obs.setMsg(gga);
     auto& cov = obs.covariance_enu.emplace();
     cov.setDiagonal(std::vector<double>(
-        {mrpt::square(GNSS_SIGMA), mrpt::square(GNSS_SIGMA), mrpt::square(2 * GNSS_SIGMA)}));
+        {mrpt::square(sigmaE), mrpt::square(sigmaN), mrpt::square(2 * GNSS_SIGMA)}));
     return obs;
 }
 
@@ -138,6 +144,10 @@ mrpt::math::TPoint3D gtInDatumEnu(
 
 void test_georef_enu_outputs()
 {
+    const double sigmaE    = GNSS_SIGMA;
+    const double sigmaN    = GNSS_SIGMA;
+    const double maxEnuErr = MAX_ENU_ERR;
+
     auto& rng = mrpt::random::getRandomGenerator();
     rng.randomize(4321);
 
@@ -147,6 +157,11 @@ void test_georef_enu_outputs()
         est.setMinLoggingLevel(mrpt::system::LVL_DEBUG);
     }
     est.initialize(mrpt::containers::yaml::FromText(navStateParams));
+
+    std::vector<mola::LocalizationSourceBase::LocalizationUpdate> published;
+    est.subscribeToLocalizationUpdates(
+        [&published](const mola::LocalizationSourceBase::LocalizationUpdate& l)
+        { published.push_back(l); });
 
     const mrpt::topography::TGeodeticCoords origin(36.8281, -2.4074, 50.0);
     const auto                              T_enu_odom = gtEnuAt(0);
@@ -178,9 +193,9 @@ void test_georef_enu_outputs()
             const auto p = (gtEnuAt(t) + ANTENNA).translation();
             est.fuse_gnss(gnss(
                 origin,
-                {p.x + rng.drawGaussian1D(0, GNSS_SIGMA), p.y + rng.drawGaussian1D(0, GNSS_SIGMA),
+                {p.x + rng.drawGaussian1D(0, sigmaE), p.y + rng.drawGaussian1D(0, sigmaN),
                  p.z + rng.drawGaussian1D(0, 2 * GNSS_SIGMA)},
-                t));
+                t, sigmaE, sigmaN));
         }
 
         if (i % nPoseSteps != 0)
@@ -233,7 +248,7 @@ void test_georef_enu_outputs()
     std::cout << "Causal ENU navstate: max error " << maxNavstateErr << " m over " << nNavstate
               << " queries\n";
     ASSERT_GT_(nNavstate, 100U);
-    ASSERT_LT_(maxNavstateErr, MAX_ENU_ERR);
+    ASSERT_LT_(maxNavstateErr, maxEnuErr);
 
     const auto g = est.get_geo_reference();
     ASSERT_(g.has_value());
@@ -257,7 +272,57 @@ void test_georef_enu_outputs()
     std::cout << "Smoothed ENU trajectory: max error " << maxTrajErr << " m over " << traj->size()
               << " keyframes\n";
     ASSERT_GT_(traj->size(), 100U);
-    ASSERT_LT_(maxTrajErr, MAX_ENU_ERR);
+    ASSERT_LT_(maxTrajErr, maxEnuErr);
+
+#if defined(MOLA_KERNEL_LOCALIZATION_UPDATE_HAS_ENU_POSITION_COV)
+    // The published vehicle position covariance in ENU (joint marginal): valid,
+    // and tighter than composing the geo-reference and map pose marginals, which
+    // grows with the distance (here, 300 m) to the map origin:
+    est.spinOnce();
+    const mola::LocalizationSourceBase::LocalizationUpdate* lup = nullptr;
+    for (const auto& l : published)
+    {
+        if (l.child_frame == "base_link")
+        {
+            lup = &l;
+        }
+    }
+    ASSERT_(lup != nullptr);
+    const auto& lu = *lup;
+    ASSERT_(lu.enu_position_cov.has_value());
+    ASSERT_(lu.cov.has_value());
+    const auto& C = *lu.enu_position_cov;
+    // Symmetric and positive definite (leading principal minors):
+    for (int r = 0; r < 3; r++)
+    {
+        for (int c = 0; c < 3; c++)
+        {
+            ASSERT_NEAR_(C(r, c), C(c, r), 1e-9);
+        }
+    }
+    const double m2 = C(0, 0) * C(1, 1) - C(0, 1) * C(1, 0);
+    const double m3 = C(0, 0) * (C(1, 1) * C(2, 2) - C(1, 2) * C(2, 1)) -
+                      C(0, 1) * (C(1, 0) * C(2, 2) - C(1, 2) * C(2, 0)) +
+                      C(0, 2) * (C(1, 0) * C(2, 1) - C(1, 1) * C(2, 0));
+    ASSERT_GT_(C(0, 0), 0.0);
+    ASSERT_GT_(m2, 0.0);
+    ASSERT_GT_(m3, 0.0);
+    // A position covariance, not that of the orientation:
+    ASSERT_GT_(std::sqrt(C(0, 0) + C(1, 1)), 0.01);
+    ASSERT_LT_(std::sqrt(C(0, 0) + C(1, 1)), maxEnuErr);
+
+    mrpt::poses::CPose3DPDFGaussian composed = g->T_enu_to_map;
+    {
+        mrpt::poses::CPose3DPDFGaussian inMap;
+        inMap.mean = mrpt::poses::CPose3D(lu.pose);
+        inMap.cov  = *lu.cov;
+        composed += inMap;
+    }
+    std::cout << "Horizontal position sigma in ENU: joint " << std::sqrt(C(0, 0) + C(1, 1))
+              << " m (E " << std::sqrt(C(0, 0)) << ", N " << std::sqrt(C(1, 1)) << "), composed "
+              << std::sqrt(composed.cov(0, 0) + composed.cov(1, 1)) << " m\n";
+    ASSERT_LT_(C(0, 0) + C(1, 1), composed.cov(0, 0) + composed.cov(1, 1));
+#endif
 
     // The YAML file, readable with the mp2p_icp georeferencing keys:
     const auto file = mrpt::system::getTempFileName() + ".georef.yaml";

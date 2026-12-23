@@ -1130,6 +1130,19 @@ void StateEstimationSmoother::spinOnce()
     lu.timestamp       = *tNowOpt;
     lu.pose            = nv->pose.getPoseMean().asTPose();
     lu.cov             = nv->pose.cov_inv.inverse();
+#if defined(MOLA_KERNEL_LOCALIZATION_UPDATE_HAS_ENU_POSITION_COV)
+    {
+        // That of the latest keyframe, if not older than a few seconds (e.g. stalled
+        // input data, while the pose covariance grows):
+        constexpr double            MAX_ENU_POS_COV_AGE = 3.0;  // [s]
+        std::lock_guard<std::mutex> lck(lastGeorefConvergenceMutex_);
+        if (lastVehicleEnuPosCovStamp_ &&
+            key_stamp_seconds(*tNowOpt) - *lastVehicleEnuPosCovStamp_ < MAX_ENU_POS_COV_AGE)
+        {
+            lu.enu_position_cov = lastVehicleEnuPosCov_;
+        }
+    }
+#endif
 
     MRPT_LOG_DEBUG_FMT(
         "[spinOnce] Publishing timely pose estimate: t=%f pose=%s", mrpt::Clock::toDouble(*tNowOpt),
@@ -1502,6 +1515,8 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
     {
         std::lock_guard<std::mutex> lck(lastGeorefConvergenceMutex_);
         lastGeorefConvergence_.reset();
+        lastVehicleEnuPosCov_.reset();
+        lastVehicleEnuPosCovStamp_.reset();
     }
 #if defined(MOLA_SMOOTHER_HAS_IMU_BIAS_SOURCE)
     {
@@ -4788,6 +4803,21 @@ void StateEstimationSmoother::solve_locked()
         }
     }
 
+    // Joint {enu} marginal of the latest keyframe (vehicle_enu_sigmas_locked()), computed
+    // at most once per solve for its users below:
+    std::optional<frame_index_t>             jointKf;
+    std::optional<std::pair<double, double>> jointSigmas;
+    mrpt::math::CMatrixDouble33              jointPosCov;
+    const auto jointEnuAt = [&](frame_index_t kf) -> std::optional<std::pair<double, double>>
+    {
+        if (!jointKf || *jointKf != kf)
+        {
+            jointKf     = kf;
+            jointSigmas = vehicle_enu_sigmas_locked(optValues, kf, &jointPosCov);
+        }
+        return jointSigmas;
+    };
+
     // Retrieve latest enu_to_map for geo-referencing:
     if (params_.estimate_geo_reference)
     {
@@ -4853,7 +4883,7 @@ void StateEstimationSmoother::solve_locked()
             double convOri = std::max(max_ori_sigma_deg, em_max_ori_sigma_deg);
             if (params_.georef_convergence_in_enu)
             {
-                if (const auto s = vehicle_enu_sigmas_locked(optValues, latestFrameIdx); s)
+                if (const auto s = jointEnuAt(latestFrameIdx); s)
                 {
                     convPos = s->first;
                     convOri = s->second;
@@ -4880,8 +4910,10 @@ void StateEstimationSmoother::solve_locked()
             const bool azimuthPinned = static_cast<bool>(state_.gtsam->enuYawAnchor);
             const bool keepTracking =
                 params_.georef_track_after_convergence && state_.geo_reference.has_value();
-            if ((converged || keepTracking) && state_.tentative_geo_coord_reference.has_value() &&
-                !azimuthPinned)
+            const bool georefUpdated = (converged || keepTracking) &&
+                                       state_.tentative_geo_coord_reference.has_value() &&
+                                       !azimuthPinned;
+            if (georefUpdated)
             {
                 state_.geo_reference.emplace();
                 state_.geo_reference->geo_coord    = state_.tentative_geo_coord_reference.value();
@@ -4889,10 +4921,48 @@ void StateEstimationSmoother::solve_locked()
                 state_.estimated_georef_published  = false;  // so it's re-published
             }
 
+            // Vehicle position covariance in {enu} for the geo outputs (joint marginal),
+            // at most once per second of data, only while it goes with the published
+            // geo-reference (updated in this solve); else none, so consumers compose
+            // the marginals of the geo-reference they have:
+            std::optional<mrpt::math::CMatrixDouble33> enuPosCov;
+            bool                                       dropEnuPosCov = !georefUpdated;
+            const double latestStamp = key_stamp_seconds(latestIt->first);
+            if (georefUpdated)
+            {
+                bool refresh = false;
+                {
+                    std::lock_guard<std::mutex> lck(lastGeorefConvergenceMutex_);
+                    refresh = !lastVehicleEnuPosCovStamp_ ||
+                              std::abs(latestStamp - *lastVehicleEnuPosCovStamp_) >= 1.0;
+                }
+                if (refresh)
+                {
+                    if (jointEnuAt(latestFrameIdx))
+                    {
+                        enuPosCov = jointPosCov;
+                    }
+                    else
+                    {
+                        dropEnuPosCov = true;
+                    }
+                }
+            }
+
             {
                 std::lock_guard<std::mutex> lck(lastGeorefConvergenceMutex_);
                 lastGeorefConvergence_ = GeorefConvergence{
                     convPos, convOri, azimuthPinned, state_.geo_reference.has_value()};
+                if (enuPosCov)
+                {
+                    lastVehicleEnuPosCov_      = enuPosCov;
+                    lastVehicleEnuPosCovStamp_ = latestStamp;
+                }
+                else if (dropEnuPosCov)
+                {
+                    lastVehicleEnuPosCov_.reset();
+                    lastVehicleEnuPosCovStamp_.reset();
+                }
             }
         }
     }
@@ -4909,10 +4979,10 @@ void StateEstimationSmoother::solve_locked()
         if ((!gg.solvedEnuPosSigmaStamp || t - *gg.solvedEnuPosSigmaStamp >= 1.0) &&
             optValues.exists(T(latestIdx)) && optValues.exists(symbol_T_enu_to_map))
         {
-            std::array<double, 3> var{};
-            if (vehicle_enu_sigmas_locked(optValues, latestIdx, &var))
+            if (jointEnuAt(latestIdx))
             {
-                gg.solvedEnuPosVar        = var;
+                const auto& cov           = jointPosCov;
+                gg.solvedEnuPosVar        = std::array<double, 3>{cov(0, 0), cov(1, 1), cov(2, 2)};
                 gg.solvedEnuPosSigmaStamp = t;
             }
         }
@@ -5674,7 +5744,7 @@ size_t StateEstimationSmoother::num_imu_bias_chains() const
 }
 
 std::optional<std::pair<double, double>> StateEstimationSmoother::vehicle_enu_sigmas_locked(
-    const gtsam::Values& values, frame_index_t kf, std::array<double, 3>* posVarEnu) const
+    const gtsam::Values& values, frame_index_t kf, mrpt::math::CMatrixDouble33* posCovEnu) const
 {
     try
     {
@@ -5702,9 +5772,9 @@ std::optional<std::pair<double, double>> StateEstimationSmoother::vehicle_enu_si
             return {};
         }
         const double pos = std::sqrt(Cpos.diagonal().maxCoeff());
-        if (posVarEnu != nullptr)
+        if (posCovEnu != nullptr)
         {
-            *posVarEnu = {Cpos(0, 0), Cpos(1, 1), Cpos(2, 2)};
+            *posCovEnu = mrpt::math::CMatrixDouble33(Cpos);
         }
         // Roll and pitch that nothing observes keep a level prior: they do not count.
         const auto observedOrNot = [](double sigma)
@@ -6819,11 +6889,21 @@ void StateEstimationSmoother::publishEstimatedGeoreferencing()
 
     state_.estimated_georef_published = true;
 
-    MRPT_LOG_THROTTLE_INFO_STREAM(
-        5.0, "Published estimated geo-reference: "
-                 << "lat=" << state_.geo_reference->geo_coord.lat.getAsString()
-                 << ", lon=" << state_.geo_reference->geo_coord.lon.getAsString()
-                 << ", T_enu_to_map=" << state_.geo_reference->T_enu_to_map.mean.asString());
+    // At INFO level the first time; its updates (it is tracked) in debug mode:
+    std::stringstream ss;
+    ss << "Published estimated geo-reference: "
+       << "lat=" << state_.geo_reference->geo_coord.lat.getAsString()
+       << ", lon=" << state_.geo_reference->geo_coord.lon.getAsString()
+       << ", T_enu_to_map=" << state_.geo_reference->T_enu_to_map.mean.asString();
+    if (!state_.estimated_georef_logged)
+    {
+        state_.estimated_georef_logged = true;
+        MRPT_LOG_INFO(ss.str());
+    }
+    else
+    {
+        MRPT_LOG_DEBUG(ss.str());
+    }
 }
 
 // ---------------------------------------------------------------------------
