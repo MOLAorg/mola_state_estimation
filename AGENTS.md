@@ -349,8 +349,10 @@ Other behavior:
   solve with {map} anchored again checks it (`check_kept_geo_reference_locked()`):
   {map} observed directly, or defined by a kept frame whose source's increments
   over the gap leave the vehicle within 1 m and 5 deg of where the solve puts it,
-  restores T_enu_to_map as a prior (azimuth not pinned); otherwise it is dropped
-  and estimated again (new datum). `test-reset-motion-keeps-georef`.
+  restores T_enu_to_map as a prior (azimuth not pinned), and the GNSS bias chains
+  of the receivers in it restart without their zero-mean horizontal prior;
+  otherwise it is dropped and estimated again (new datum).
+  `test-reset-motion-keeps-georef`, `test-gnss-bias-state`.
 - Gauge anchors (strong priors on never-marginalized variables, withdrawn once
   observed; weak priors there break GTSAM>=4.3 Cholesky): `{map}` is pinned to
   the first odometry frame until a `{map}` pose arrives (or, with a fixed
@@ -396,9 +398,10 @@ Georeferencing and relocalization:
   only if observed). Without an attitude source, while its azimuth is pinned by the
   gauge anchor, neither GNSS nor gravity factors are added: once marginalized at the
   pinned azimuth (standing still longer than the window), they biased it for good.
-  The fix completing the baseline replaces the anchor with a prior at the azimuth
-  measured by the GNSS vs. {map} antenna displacement (rotation only: that fix is
-  fused too, so a position prior from it would count it twice).
+  The fix completing the baseline (both ends from the same receiver; its sigma
+  includes the bias change in between) replaces the anchor with a rotation-only
+  prior at the azimuth measured by the GNSS vs. {map} antenna displacement; that
+  fix is fused as usual, and its solve runs at least 3 iSAM2 updates.
 - `get_geo_reference()`: the fixed one, or the datum (first fix) plus
   `T_enu_to_map` as of the last solve (`lastSolvedGeoref`) once its azimuth is
   unpinned, converged or not. It also serves the `enu` frame in

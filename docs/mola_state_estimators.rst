@@ -563,7 +563,8 @@ taken from ``/tf`` (or from ``fixed_sensor_pose`` if ``use_fixed_sensor_pose: tr
    of its error (``gnss_bias_white_sigma_xy`` / ``_z`` replace the reported ones, which
    usually include the bias). With a single receiver and an estimated geo-reference a
    constant offset is not observable: the position sigma stays near :math:`\sigma_b`
-   (``convergence_max_position_sigma`` must be above it). With a second absolute reference,
+   (``convergence_max_position_sigma`` must be above it, or the geo-reference never converges;
+   ``initialize()`` warns about it). With a second absolute reference,
    e.g. RTK fixes from another receiver for a while, the bias is estimated and the low-cost
    receiver keeps the estimate close to that reference for a time of the order of
    :math:`\tau`. The innovation gate predicts those fixes with the bias, and does not lock
@@ -871,7 +872,7 @@ drawn from this Graphviz source (e.g. ``dot -Tsvg``), shown here as text only:
   honest. It is not a hard floor: over times much longer than :math:`\tau`, the zero-mean process
   model itself averages the bias towards zero, and the sigma slowly shrinks with it, which is only
   as good as that model is for the receiver. ``convergence_max_position_sigma`` must then be above
-  :math:`\sigma_{xy}`.
+  :math:`\sigma_{xy}`, or the geo-reference never converges.
 - *The time-varying part* is shared between the bias and the odometry drift according to their
   noise models, as in a complementary filter: the odometry carries the short time scales and GNSS
   the long ones. The cost is that odometry drifting at :math:`d` m/s leaves the bias about
@@ -912,6 +913,10 @@ truth), compared with the same configuration without the bias state:
 - with the u-blox alone, the median error was 15-50% worse in every case: its offset is not
   observable and odometry drift leaks into the bias. It is not an accuracy improvement for a
   single low-cost receiver.
+
+These runs were measured with an earlier version, in which the first GNSS azimuth baseline also
+put a lasting 1 m prior on the translation of :math:`{}^{enu}\mathbf{T}_{map}`: with a single
+low-cost receiver, the reported position sigmas are now larger.
 
 The first of the runs above is part of the public
 `Husky UAL dataset <https://w3.ual.es/~jlblanco/datasets/husky-ual-lidar-inertial-dataset/>`_

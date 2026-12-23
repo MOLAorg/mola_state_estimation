@@ -903,6 +903,8 @@ class StateEstimationSmoother : public mola::NavStateFilter,
         /// from its chain tail: where the vehicle pose propagated by that
         /// source's own increments must be found after the reset.
         std::map<std::string, mrpt::poses::CPose3D> frames;
+        /// Receivers with a GNSS bias state then, whose bias is in that marginal
+        std::set<std::string> gnssBiasLabels;
     };
     std::optional<KeptGeoReference> keptGeoReference_;
     bool                            params_loaded_ = false;

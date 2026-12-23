@@ -911,7 +911,8 @@ class Parameters
      *  the bias becomes observable, so the receiver stays consistent with it.
      *  With one receiver and an estimated geo-reference, a constant bias is not
      *  observable: the convergence threshold `convergence_max_position_sigma`
-     *  must then be above `gnss_bias_sigma_xy`. The innovation gate predicts
+     *  must then be above `gnss_bias_sigma_xy`, or the geo-reference never
+     *  converges (initialize() warns about it). The innovation gate predicts
      *  these fixes with the bias, and, for the fixes of other receivers, never
      *  takes the prediction as more precise than the solved vehicle position in
      *  {enu}, so a better source (e.g. RTK) is not locked out.
