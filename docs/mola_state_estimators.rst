@@ -864,8 +864,7 @@ drawn from this Graphviz source (e.g. ``dot -Tsvg``), shown here as text only:
 - *One receiver, estimated geo-reference.* The fixes depend on the translation of
   :math:`{}^{enu}\mathbf{T}_{map}` and on the bias only through their sum, so a constant offset can
   move from one to the other without changing any residual: the constant part of the bias is not
-  observable, only regularized by the zero-mean prior (and by the prior that the first GNSS
-  azimuth baseline puts on :math:`{}^{enu}\mathbf{T}_{map}`). Consequences: the absolute error
+  observable, only regularized by the zero-mean prior. Consequences: the absolute error
   cannot drop below the receiver's own offset, and the solved position sigma in ``{enu}`` stays
   of the order of :math:`\sigma_{xy}` instead of shrinking like :math:`1/\sqrt{N}`, i.e. it is
   honest. It is not a hard floor: over times much longer than :math:`\tau`, the zero-mean process
@@ -913,9 +912,6 @@ truth), compared with the same configuration without the bias state:
   observable and odometry drift leaks into the bias. It is not an accuracy improvement for a
   single low-cost receiver.
 
-A known limitation: if the first GNSS azimuth baseline happens far from the ``{map}`` origin (e.g.
-the odometry started far from where GNSS is first received, or after a ``reset()``) and only
-receivers with a bias state are fused, the azimuth error of that baseline times the distance goes
-into the bias. The first of the runs above is part of the public
+The first of the runs above is part of the public
 `Husky UAL dataset <https://w3.ual.es/~jlblanco/datasets/husky-ual-lidar-inertial-dataset/>`_
 (sequence 2026-11-16, with both receivers).

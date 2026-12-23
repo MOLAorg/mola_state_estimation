@@ -397,7 +397,8 @@ Georeferencing and relocalization:
   gauge anchor, neither GNSS nor gravity factors are added: once marginalized at the
   pinned azimuth (standing still longer than the window), they biased it for good.
   The fix completing the baseline replaces the anchor with a prior at the azimuth
-  measured by the GNSS vs. {map} antenna displacement.
+  measured by the GNSS vs. {map} antenna displacement (rotation only: that fix is
+  fused too, so a position prior from it would count it twice).
 - `get_geo_reference()`: the fixed one, or the datum (first fix) plus
   `T_enu_to_map` as of the last solve (`lastSolvedGeoref`) once its azimuth is
   unpinned, converged or not. It also serves the `enu` frame in

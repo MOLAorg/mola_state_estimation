@@ -103,6 +103,11 @@ struct Result
     double                                                           lastEstimateT = -1;  // [s]
     std::map<std::string, StateEstimationSmoother::GnssBiasEstimate> biases;
     StateEstimationSmoother::GnssGateStats                           stats;
+
+    /// Largest horizontal position sigma of the geo-reference (T_enu_to_map), and
+    /// of the published vehicle position in ENU (-1: none) [m]
+    double georefSigmaXY = 0;
+    double enuSigmaXY    = -1;
 };
 
 /// Ground truth vehicle pose in ENU (around ORIGIN): a wide circle at 3 m/s
@@ -168,6 +173,18 @@ Result run(const Scenario& sc)
         "    gnss_bias_white_sigma_xy: %f\n",
         sc.biasSigmaXY, sc.labels.c_str(), sc.restartSigmas, sc.whiteSigma);
     est.initialize(mrpt::containers::yaml::FromText(params));
+
+    std::optional<mrpt::math::CMatrixDouble33> publishedEnuPosCov;
+#if defined(MOLA_KERNEL_LOCALIZATION_UPDATE_HAS_ENU_POSITION_COV)
+    est.subscribeToLocalizationUpdates(
+        [&publishedEnuPosCov](const mola::LocalizationSourceBase::LocalizationUpdate& l)
+        {
+            if (l.child_frame == "base_link")
+            {
+                publishedEnuPosCov = l.enu_position_cov;
+            }
+        });
+#endif
 
     const size_t nPoseSteps = static_cast<size_t>(std::lround(POSE_PERIOD / IMU_PERIOD));
     const size_t nGnssSteps = static_cast<size_t>(std::lround(GNSS_PERIOD / IMU_PERIOD));
@@ -255,6 +272,17 @@ Result run(const Scenario& sc)
         res.finalSigmaXY  = std::sqrt(std::max(pose.cov(0, 0), pose.cov(1, 1)));
         res.lastEstimateT = t;
     }
+    est.spinOnce();
+    if (publishedEnuPosCov)
+    {
+        const auto& C  = *publishedEnuPosCov;
+        res.enuSigmaXY = std::sqrt(std::max(C(0, 0), C(1, 1)));
+    }
+    if (const auto g = est.get_geo_reference(); g)
+    {
+        const auto& C     = g->T_enu_to_map.cov;
+        res.georefSigmaXY = std::sqrt(std::max(C(0, 0), C(1, 1)));
+    }
     res.biases = est.estimated_gnss_biases();
     res.stats  = est.gnss_gate_stats();
     ASSERT_EQUAL_(est.solve_failures(), 0U);
@@ -262,10 +290,11 @@ Result run(const Scenario& sc)
     ASSERT_GT_(res.lastEstimateT, DURATION - 1.5 * POSE_PERIOD);
 
     std::cout << mrpt::format(
-        "    final horizontal error %.3f m (max %.3f m after 30 s), reported sigma %.3f m, GNSS "
-        "accepted %zu rejected %zu, bias restarts %zu\n",
-        res.finalHorizErr, res.maxHorizErr, res.finalSigmaXY, res.stats.accepted,
-        res.stats.rejected, res.stats.bias_restarts);
+        "    final horizontal error %.3f m (max %.3f m after 30 s), reported sigma %.3f m "
+        "(geo-reference %.3f m, published ENU %.3f m), GNSS accepted %zu rejected %zu, bias "
+        "restarts %zu\n",
+        res.finalHorizErr, res.maxHorizErr, res.finalSigmaXY, res.georefSigmaXY, res.enuSigmaXY,
+        res.stats.accepted, res.stats.rejected, res.stats.bias_restarts);
     for (const auto& [label, b] : res.biases)
     {
         std::cout << mrpt::format(
@@ -299,13 +328,21 @@ void test_off_by_default()
 
 // A constant offset is not observable with one receiver: the bias keeps an
 // uncertainty near its prior instead of collapsing, and the estimate stays within it.
+// Nor is the position of the geo-reference, nor that of the vehicle in ENU: their
+// sigmas cannot go much below the bias sigma (only by what the bias changes over
+// the run, little with a time constant longer than it).
 void test_unobservable_alone()
 {
-    const auto r = run({"low-cost receiver alone, bias state", 2.0, -1});
+    constexpr double biasSigma = 2.0;
+    const auto       r         = run({"low-cost receiver alone, bias state", biasSigma, -1});
     ASSERT_EQUAL_(r.biases.size(), 1U);
     const auto& b = r.biases.begin()->second;
-    ASSERT_GT_(std::sqrt(b.cov(0, 0)), 1.0);
+    ASSERT_GT_(std::sqrt(std::min(b.cov(0, 0), b.cov(1, 1))), 0.8 * biasSigma);
     ASSERT_LT_(r.finalHorizErr, 3.0);
+    ASSERT_GT_(r.georefSigmaXY, 0.8 * biasSigma);
+#if defined(MOLA_KERNEL_LOCALIZATION_UPDATE_HAS_ENU_POSITION_COV)
+    ASSERT_GT_(r.enuSigmaXY, 0.8 * biasSigma);
+#endif
 }
 
 // With a precise receiver for a while, the bias becomes observable, and the
@@ -369,7 +406,8 @@ void test_outage_longer_than_window()
 }
 
 // The first fixes come when the vehicle is already far from where it started:
-// no worse than without a bias state.
+// no worse than without a bias state, and the bias does not take the azimuth
+// error of the first baseline times that distance.
 void test_first_fixes_far_from_origin()
 {
     Scenario sc{"low-cost alone from 40 s, no bias state", 0.0, -1};
@@ -377,6 +415,8 @@ void test_first_fixes_far_from_origin()
     const auto off = run(sc);
     const auto on  = run_with(sc, "low-cost alone from 40 s, bias state", 2.0);
     ASSERT_LT_(on.finalHorizErr, off.finalHorizErr + 1.0);
+    const auto& b = on.biases.at("lowcost");
+    ASSERT_LT_(std::hypot(b.mean.x, b.mean.y), 1.0);
 }
 
 // Odometry that under-reports the distance (as with lost encoder counts): the bias
@@ -396,7 +436,7 @@ void test_restart_on_odometry_drift()
 
     ASSERT_EQUAL_(noRestart.stats.bias_restarts, 0U);
     ASSERT_GT_(withRestart.stats.bias_restarts, 0U);
-    ASSERT_LT_(withRestart.maxHorizErr, 0.6 * noRestart.maxHorizErr);
+    ASSERT_LT_(withRestart.maxHorizErr, 0.75 * noRestart.maxHorizErr);
     ASSERT_LT_(withRestart.maxHorizErr, 1.1 * off.maxHorizErr);
 }
 

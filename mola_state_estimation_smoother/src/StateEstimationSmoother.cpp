@@ -2553,14 +2553,14 @@ void StateEstimationSmoother::fuse_gnss_locked(const mrpt::obs::CObservationGPS&
                        ENU_point.x - rotated.x, ENU_point.y - rotated.y, cur.z(), yaw, cur.pitch(),
                        cur.roll());
 
-            // Its horizontal position follows from the same fix, and roll/pitch are
-            // held loosely until gravity observes them (not fused while pinned): tied
-            // loosely, so the solver starts near them instead of from the pinned values.
-            // Pose3 tangent: rotation (x, y, z), then translation:
-            constexpr double TILT_SIGMA     = 0.2;  // [rad]
-            constexpr double POSITION_SIGMA = 1.0;  // [m]
+            // Roll/pitch are held loosely until gravity observes them (not fused
+            // while pinned), so the solver starts near them instead of from the
+            // pinned values. Not the position: it follows from this same fix, fused
+            // below, so a prior from it would count it twice (and ignore any receiver
+            // bias). Pose3 tangent: rotation (x, y, z), then translation:
+            constexpr double TILT_SIGMA = 0.2;  // [rad]
             gtsam::Vector6   sigmas;
-            sigmas << TILT_SIGMA, TILT_SIGMA, yawSigma, POSITION_SIGMA, POSITION_SIGMA,
+            sigmas << TILT_SIGMA, TILT_SIGMA, yawSigma, ENU2MAP_WEAK_SIGMA, ENU2MAP_WEAK_SIGMA,
                 ENU2MAP_WEAK_SIGMA;
             g.newFactors.emplace_shared<gtsam::PriorFactor<gtsam::Pose3>>(
                 symbol_T_enu_to_map, mrpt::gtsam_wrappers::toPose3(mean),
