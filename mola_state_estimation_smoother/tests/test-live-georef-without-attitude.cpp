@@ -87,7 +87,8 @@ mrpt::poses::CPose3D gtEnuAt(double t, double stillTime)
 }
 
 mrpt::obs::CObservationGPS gnss(
-    const mrpt::topography::TGeodeticCoords& origin, const mrpt::math::TPoint3D& enu, double t)
+    const mrpt::topography::TGeodeticCoords& origin, const mrpt::math::TPoint3D& enu, double t,
+    double sigma)
 {
     mrpt::math::TPoint3D geocentric;
     mrpt::topography::ENUToGeocentric(
@@ -107,8 +108,8 @@ mrpt::obs::CObservationGPS gnss(
     obs.timestamp   = mrpt::Clock::fromDouble(t);
     obs.setMsg(gga);
     auto& cov = obs.covariance_enu.emplace();
-    cov.setDiagonal(std::vector<double>(
-        {mrpt::square(GNSS_SIGMA), mrpt::square(GNSS_SIGMA), mrpt::square(2 * GNSS_SIGMA)}));
+    cov.setDiagonal(
+        std::vector<double>({mrpt::square(sigma), mrpt::square(sigma), mrpt::square(2 * sigma)}));
     return obs;
 }
 
@@ -117,9 +118,11 @@ double angle_err_deg(double a, double b)
     return std::abs(mrpt::RAD2DEG(mrpt::math::wrapToPi(a - b)));
 }
 
-void test_live_georef_without_attitude(double stillTime)
+// `stillFixSigma`: accuracy of the fixes while standing still, GNSS_SIGMA after.
+void test_live_georef_without_attitude(double stillTime, double stillFixSigma = GNSS_SIGMA)
 {
-    std::cout << "Standing still for " << stillTime << " s:\n";
+    std::cout << "Standing still for " << stillTime << " s, fix sigma then " << stillFixSigma
+              << " m:\n";
 
     auto& rng = mrpt::random::getRandomGenerator();
     rng.randomize(1234);
@@ -161,12 +164,13 @@ void test_live_georef_without_attitude(double stillTime)
 
         if (i % nGnssSteps == 0)
         {
-            const auto p = (gtEnuAt(t, stillTime) + ANTENNA).translation();
+            const auto   p     = (gtEnuAt(t, stillTime) + ANTENNA).translation();
+            const double sigma = t < stillTime ? stillFixSigma : GNSS_SIGMA;
             est.fuse_gnss(gnss(
                 origin,
-                {p.x + rng.drawGaussian1D(0, GNSS_SIGMA), p.y + rng.drawGaussian1D(0, GNSS_SIGMA),
-                 p.z + rng.drawGaussian1D(0, 2 * GNSS_SIGMA)},
-                t));
+                {p.x + rng.drawGaussian1D(0, sigma), p.y + rng.drawGaussian1D(0, sigma),
+                 p.z + rng.drawGaussian1D(0, 2 * sigma)},
+                t, sigma));
         }
 
         if (i % nPoseSteps != 0)
@@ -223,6 +227,8 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
         // Shorter and longer than the sliding window:
         test_live_georef_without_attitude(3.0);
         test_live_georef_without_attitude(10.0);
+        // Inaccurate first fixes must not set the baseline length for the rest:
+        test_live_georef_without_attitude(3.0, 10.0);
         std::cout << "All tests passed." << std::endl;
         return 0;
     }

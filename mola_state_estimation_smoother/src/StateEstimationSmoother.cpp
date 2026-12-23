@@ -1491,9 +1491,12 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
                     keptGeoReference->frames[name] = tail->first + (-tail->second);
                 }
             }
+            // Receivers whose bias prior that marginal holds: those solved at least
+            // once, and those still pending from an earlier reset.
+            keptGeoReference->gnssBiasLabels = state_.gtsam->gnssBiasInKeptGeoref;
             for (const auto& chain : state_.gtsam->gnssBiasChains)
             {
-                if (chain.lastKf)
+                if (chain.estimate)
                 {
                     keptGeoReference->gnssBiasLabels.insert(chain.label);
                 }
@@ -2582,10 +2585,18 @@ void StateEstimationSmoother::fuse_gnss_locked(const mrpt::obs::CObservationGPS&
             baselineVar += 2.0 * (1.0 - phi) * mrpt::square(params_.gnss_bias_sigma_xy);
         }
         const double baselineSigma = std::sqrt(baselineVar);
-        const double minBaseline =
-            baselineSigma / mrpt::DEG2RAD(params_.convergence_max_orientation_sigma_deg);
+        const double maxYawSigma   = mrpt::DEG2RAD(params_.convergence_max_orientation_sigma_deg);
+        const double minBaseline   = baselineSigma / maxYawSigma;
         if (baselineNorm < minBaseline)
         {
+            // Start again from a more precise fix, if the baseline it needs is shorter
+            // than what is left from the current start (both without the bias change).
+            const double fromHere  = std::sqrt(2.0) * sigmaXY / maxYawSigma;
+            const double fromStart = std::hypot(start.sigma, sigmaXY) / maxYawSigma - baselineNorm;
+            if (fromHere < fromStart)
+            {
+                itStart->second = here;
+            }
             return;
         }
 
