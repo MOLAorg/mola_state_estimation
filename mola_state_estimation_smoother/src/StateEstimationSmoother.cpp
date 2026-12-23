@@ -1130,6 +1130,12 @@ void StateEstimationSmoother::spinOnce()
     lu.timestamp       = *tNowOpt;
     lu.pose            = nv->pose.getPoseMean().asTPose();
     lu.cov             = nv->pose.cov_inv.inverse();
+#if defined(MOLA_KERNEL_LOCALIZATION_UPDATE_HAS_ENU_POSITION_COV)
+    {
+        std::lock_guard<std::mutex> lck(lastGeorefConvergenceMutex_);
+        lu.enu_position_cov = lastVehicleEnuPosCov_;
+    }
+#endif
 
     MRPT_LOG_DEBUG_FMT(
         "[spinOnce] Publishing timely pose estimate: t=%f pose=%s", mrpt::Clock::toDouble(*tNowOpt),
@@ -1502,6 +1508,8 @@ void StateEstimationSmoother::reset_locked(bool keepFrames)
     {
         std::lock_guard<std::mutex> lck(lastGeorefConvergenceMutex_);
         lastGeorefConvergence_.reset();
+        lastVehicleEnuPosCov_.reset();
+        lastVehicleEnuPosCovStamp_.reset();
     }
 #if defined(MOLA_SMOOTHER_HAS_IMU_BIAS_SOURCE)
     {
@@ -4889,10 +4897,32 @@ void StateEstimationSmoother::solve_locked()
                 state_.estimated_georef_published  = false;  // so it's re-published
             }
 
+            // Vehicle position covariance in {enu} for the geo outputs (joint
+            // marginal), at most once per second of data:
+            std::optional<mrpt::math::CMatrixDouble33> enuPosCov;
+            const double latestStamp = key_stamp_seconds(latestIt->first);
+            {
+                std::lock_guard<std::mutex> lck(lastGeorefConvergenceMutex_);
+                if (!lastVehicleEnuPosCovStamp_ ||
+                    std::abs(latestStamp - *lastVehicleEnuPosCovStamp_) >= 1.0)
+                {
+                    enuPosCov.emplace();
+                }
+            }
+            if (enuPosCov && !vehicle_enu_sigmas_locked(optValues, latestFrameIdx, &*enuPosCov))
+            {
+                enuPosCov.reset();
+            }
+
             {
                 std::lock_guard<std::mutex> lck(lastGeorefConvergenceMutex_);
                 lastGeorefConvergence_ = GeorefConvergence{
                     convPos, convOri, azimuthPinned, state_.geo_reference.has_value()};
+                if (enuPosCov)
+                {
+                    lastVehicleEnuPosCov_      = enuPosCov;
+                    lastVehicleEnuPosCovStamp_ = latestStamp;
+                }
             }
         }
     }
@@ -4909,10 +4939,10 @@ void StateEstimationSmoother::solve_locked()
         if ((!gg.solvedEnuPosSigmaStamp || t - *gg.solvedEnuPosSigmaStamp >= 1.0) &&
             optValues.exists(T(latestIdx)) && optValues.exists(symbol_T_enu_to_map))
         {
-            std::array<double, 3> var{};
-            if (vehicle_enu_sigmas_locked(optValues, latestIdx, &var))
+            mrpt::math::CMatrixDouble33 cov;
+            if (vehicle_enu_sigmas_locked(optValues, latestIdx, &cov))
             {
-                gg.solvedEnuPosVar        = var;
+                gg.solvedEnuPosVar        = std::array<double, 3>{cov(0, 0), cov(1, 1), cov(2, 2)};
                 gg.solvedEnuPosSigmaStamp = t;
             }
         }
@@ -5674,7 +5704,7 @@ size_t StateEstimationSmoother::num_imu_bias_chains() const
 }
 
 std::optional<std::pair<double, double>> StateEstimationSmoother::vehicle_enu_sigmas_locked(
-    const gtsam::Values& values, frame_index_t kf, std::array<double, 3>* posVarEnu) const
+    const gtsam::Values& values, frame_index_t kf, mrpt::math::CMatrixDouble33* posCovEnu) const
 {
     try
     {
@@ -5702,9 +5732,9 @@ std::optional<std::pair<double, double>> StateEstimationSmoother::vehicle_enu_si
             return {};
         }
         const double pos = std::sqrt(Cpos.diagonal().maxCoeff());
-        if (posVarEnu != nullptr)
+        if (posCovEnu != nullptr)
         {
-            *posVarEnu = {Cpos(0, 0), Cpos(1, 1), Cpos(2, 2)};
+            *posCovEnu = mrpt::math::CMatrixDouble33(Cpos);
         }
         // Roll and pitch that nothing observes keep a level prior: they do not count.
         const auto observedOrNot = [](double sigma)

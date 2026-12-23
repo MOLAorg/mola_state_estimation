@@ -735,6 +735,12 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     std::optional<GeorefConvergence> lastGeorefConvergence_;
     mutable std::mutex               lastGeorefConvergenceMutex_;
 
+    /// Latest vehicle position covariance in {enu} (joint marginal, estimated
+    /// geo-reference only), for LocalizationUpdate::enu_position_cov, with its
+    /// data stamp [s]. Guarded by lastGeorefConvergenceMutex_.
+    std::optional<mrpt::math::CMatrixDouble33> lastVehicleEnuPosCov_;
+    std::optional<double>                      lastVehicleEnuPosCovStamp_;
+
     /// Input stamps for Parameters::pose_max_lead_time, with their own mutex:
     /// checked in the callers' threads, before the async queue. Kept across
     /// resets, since time goes on.
@@ -1139,10 +1145,10 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     size_t num_imu_bias_chains() const;
     /// Position [m] and orientation [deg] sigmas of the vehicle pose in {enu} at
     /// keyframe `kf`, from the joint marginal of T_enu_to_map and its pose, and
-    /// optionally the position variances along E, N, U [m^2].
+    /// optionally the position covariance in E, N, U axes [m^2].
     std::optional<std::pair<double, double>> vehicle_enu_sigmas_locked(
         const gtsam::Values& values, frame_index_t kf,
-        std::array<double, 3>* posVarEnu = nullptr) const;
+        mrpt::math::CMatrixDouble33* posCovEnu = nullptr) const;
     double relative_pose_increment_sigma_lin_locked() const;
     /// Pins {map} to the first odometry frame, if nothing anchors it yet.
     void anchor_map_to_first_odom_frame_locked();

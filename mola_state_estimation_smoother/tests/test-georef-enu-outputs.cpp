@@ -20,7 +20,8 @@
  *         keyframes finalized in the very solve where the geo-reference
  *         appears, since the vehicle first stands still for longer than the
  *         sliding window),
- *         get_geo_reference() and the YAML file written on request.
+ *         get_geo_reference(), the published vehicle position covariance in ENU
+ *         and the YAML file written on request.
  *         A fix stamped 40 ms away from its keyframe at 10 m/s is 0.4 m away
  *         from it, so a wrong time offset sign shows up as a large ENU error.
  * @author Jose Luis Blanco Claraco
@@ -40,6 +41,7 @@
 #include <cmath>
 #include <iostream>
 #include <optional>
+#include <vector>
 
 namespace
 {
@@ -147,6 +149,11 @@ void test_georef_enu_outputs()
         est.setMinLoggingLevel(mrpt::system::LVL_DEBUG);
     }
     est.initialize(mrpt::containers::yaml::FromText(navStateParams));
+
+    std::vector<mola::LocalizationSourceBase::LocalizationUpdate> published;
+    est.subscribeToLocalizationUpdates(
+        [&published](const mola::LocalizationSourceBase::LocalizationUpdate& l)
+        { published.push_back(l); });
 
     const mrpt::topography::TGeodeticCoords origin(36.8281, -2.4074, 50.0);
     const auto                              T_enu_odom = gtEnuAt(0);
@@ -258,6 +265,38 @@ void test_georef_enu_outputs()
               << " keyframes\n";
     ASSERT_GT_(traj->size(), 100U);
     ASSERT_LT_(maxTrajErr, MAX_ENU_ERR);
+
+#if defined(MOLA_KERNEL_LOCALIZATION_UPDATE_HAS_ENU_POSITION_COV)
+    // The published vehicle position covariance in ENU (joint marginal): valid,
+    // and tighter than composing the geo-reference and map pose marginals, which
+    // grows with the distance (here, 300 m) to the map origin:
+    est.spinOnce();
+    ASSERT_(!published.empty());
+    const auto& lu = published.back();
+    ASSERT_(lu.enu_position_cov.has_value());
+    ASSERT_(lu.cov.has_value());
+    const auto& C = *lu.enu_position_cov;
+    for (int r = 0; r < 3; r++)
+    {
+        ASSERT_GT_(C(r, r), 0.0);
+        for (int c = 0; c < 3; c++)
+        {
+            ASSERT_NEAR_(C(r, c), C(c, r), 1e-9);
+        }
+    }
+    ASSERT_LT_(std::sqrt(C(0, 0) + C(1, 1)), MAX_ENU_ERR);
+
+    mrpt::poses::CPose3DPDFGaussian composed = g->T_enu_to_map;
+    {
+        mrpt::poses::CPose3DPDFGaussian inMap;
+        inMap.mean = mrpt::poses::CPose3D(lu.pose);
+        inMap.cov  = *lu.cov;
+        composed += inMap;
+    }
+    std::cout << "Horizontal position sigma in ENU: joint " << std::sqrt(C(0, 0) + C(1, 1))
+              << " m, composed " << std::sqrt(composed.cov(0, 0) + composed.cov(1, 1)) << " m\n";
+    ASSERT_LT_(C(0, 0) + C(1, 1), composed.cov(0, 0) + composed.cov(1, 1));
+#endif
 
     // The YAML file, readable with the mp2p_icp georeferencing keys:
     const auto file = mrpt::system::getTempFileName() + ".georef.yaml";
