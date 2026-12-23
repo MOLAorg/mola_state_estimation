@@ -573,7 +573,8 @@ taken from ``/tf`` (or from ``fixed_sensor_pose`` if ``use_fixed_sensor_pose: tr
    estimate beyond ``gnss_bias_restart_sigmas`` (3 by default) restarts its chain.
    ``publish_gnss_bias: true`` publishes the estimates
    (``mola_diagnostics/<module>/gnss_bias_<label>_{e,n,u}_m``, ``..._sigma_m``). Model, factor
-   graph, observability and validation: :ref:`mola_sta_est_gnss_bias`.
+   graph, observability and validation: :ref:`mola_sta_est_gnss_bias`. A worked example with a
+   simulated low-cost receiver and LiDAR odometry: :ref:`tutorial-mapless-georef-mvsim`.
 
 3.3. Outputs
 ~~~~~~~~~~~~~~
