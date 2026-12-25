@@ -933,12 +933,8 @@ void StateEstimationSmoother::reinitialize_gtsam_locked()
     isam2Params.relinearizeSkip = 1;
     // isam2Params.optimizationParams    = gtsam::ISAM2DoglegParams();
 
-#if GTSAM_USES_BOOST
     state_.gtsam->smoother.emplace(
         params_.sliding_window_length, isam2Params, params_.isam2_newest_keys_last);
-#else
-    state_.gtsam->smoother.emplace(params_.sliding_window_length, isam2Params);
-#endif
     state_.gtsam->odomFrameCovPending.clear();
 
     // Initialize georeference-related gtsam variables:
