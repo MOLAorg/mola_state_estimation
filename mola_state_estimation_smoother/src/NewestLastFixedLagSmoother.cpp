@@ -21,13 +21,16 @@
 
 #include "NewestLastFixedLagSmoother.h"
 
-#if GTSAM_USES_BOOST
+#if !GTSAM_USES_BOOST
+#include <gtsam/nonlinear/BayesTreeMarginalizationHelper.h>
+#endif
 
 #include <algorithm>
 #include <set>
 
 using namespace mola::state_estimation_smoother;
 
+#if GTSAM_USES_BOOST
 namespace
 {
 // Copy of GTSAM 4.2's helper of the same name (not exported): the keys between
@@ -52,8 +55,9 @@ void recursiveMarkAffectedKeys(
     }
 }
 }  // namespace
+#endif
 
-// Same steps as GTSAM 4.2's IncrementalFixedLagSmoother::update(), but for the
+// Same steps as GTSAM's IncrementalFixedLagSmoother::update(), but for the
 // ordering constraints.
 NewestLastFixedLagSmoother::Result NewestLastFixedLagSmoother::update(
     const gtsam::NonlinearFactorGraph& newFactors, const gtsam::Values& newTheta,
@@ -69,6 +73,7 @@ NewestLastFixedLagSmoother::Result NewestLastFixedLagSmoother::update(
     const double           currentTimestamp   = getCurrentTimestamp();
     const gtsam::KeyVector marginalizableKeys = findKeysBefore(currentTimestamp - smootherLag_);
 
+#if GTSAM_USES_BOOST
     std::set<gtsam::Key> additionalKeys;
     for (const gtsam::Key key : marginalizableKeys)
     {
@@ -80,11 +85,16 @@ NewestLastFixedLagSmoother::Result NewestLastFixedLagSmoother::update(
             recursiveMarkAffectedKeys(key, child, additionalKeys);
         }
     }
+#else
+    const auto additionalKeys =
+        gtsam::BayesTreeMarginalizationHelper<gtsam::ISAM2>::gatherAdditionalKeysToReEliminate(
+            isam_, marginalizableKeys);
+#endif
     const gtsam::KeyList additionalMarkedKeys(additionalKeys.begin(), additionalKeys.end());
 
     isamResult_ = isam_.update(
         newFactors, newTheta, factorsToRemove,
-        orderingConstraints(marginalizableKeys, newFactors.keys(), currentTimestamp), boost::none,
+        orderingConstraints(marginalizableKeys, newFactors.keys(), currentTimestamp), {},
         additionalMarkedKeys);
 
     if (!marginalizableKeys.empty())
@@ -100,7 +110,7 @@ NewestLastFixedLagSmoother::Result NewestLastFixedLagSmoother::update(
     return result;
 }
 
-boost::optional<gtsam::FastMap<gtsam::Key, int>> NewestLastFixedLagSmoother::orderingConstraints(
+gtsam_optional_t<gtsam::FastMap<gtsam::Key, int>> NewestLastFixedLagSmoother::orderingConstraints(
     const gtsam::KeyVector& marginalizableKeys, const gtsam::KeySet& newFactorKeys,
     const double currentTimestamp) const
 {
@@ -129,10 +139,10 @@ boost::optional<gtsam::FastMap<gtsam::Key, int>> NewestLastFixedLagSmoother::ord
         return groups;
     }
 
-    // GTSAM 4.2's CCOLAMD overflows a buffer if a group number is not below the
-    // number of variables ISAM2 reorders. The keys of the new factors are always
-    // among those, so the newest keys get their own third group only if there
-    // are at least three of them; otherwise, they share group 1 in this update.
+    // CCOLAMD, as called from GTSAM 4.2 and 4.3.0, overflows a buffer if a group number is not
+    // below the number of variables ISAM2 reorders. The keys of the new factors are always among
+    // those, so the newest keys get their own third group only if there are at least three of them;
+    // otherwise, they share group 1 in this update.
     const bool newestGroup = newFactorKeys.size() >= 3;
     for (const auto& [stamp, key] : timestampKeyMap_)
     {
@@ -154,5 +164,3 @@ boost::optional<gtsam::FastMap<gtsam::Key, int>> NewestLastFixedLagSmoother::ord
     }
     return groups;
 }
-
-#endif

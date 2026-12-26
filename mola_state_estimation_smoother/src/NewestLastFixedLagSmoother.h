@@ -14,8 +14,8 @@
 
 /**
  * @file   NewestLastFixedLagSmoother.h
- * @brief  GTSAM 4.2 fixed-lag smoother that keeps the newest states at the
- *         root of the Bayes tree.
+ * @brief  Fixed-lag smoother that keeps the newest states at the root of the
+ *         Bayes tree.
  * @author Jose Luis Blanco Claraco
  */
 #pragma once
@@ -28,16 +28,26 @@
 #include <gtsam_unstable/nonlinear/IncrementalFixedLagSmoother.h>
 #endif
 
+#include <optional>
+
 namespace mola::state_estimation_smoother
 {
 #if GTSAM_USES_BOOST
-/** GTSAM 4.2's IncrementalFixedLagSmoother, optionally eliminating the newest
+template <typename T>
+using gtsam_optional_t = boost::optional<T>;
+#else
+template <typename T>
+using gtsam_optional_t = std::optional<T>;
+#endif
+
+/** GTSAM's IncrementalFixedLagSmoother, optionally eliminating the newest
  *  keys last: those of the new factors and those at the current timestamp.
  *  The base class only constrains the marginalizable keys to go first, which
  *  can leave the newest states deep in the Bayes tree, so that each update
  *  re-eliminates, and each marginal of the current state crosses, a long path
- *  of it. It also re-eliminates the cliques of the marginalized keys, which
- *  4.2's marginalization needs first among the frontals of their cliques.
+ *  of it. With GTSAM 4.2, it also re-eliminates the cliques of the marginalized
+ *  keys, which its marginalization needs first among the frontals of their
+ *  cliques.
  */
 class NewestLastFixedLagSmoother : public gtsam::IncrementalFixedLagSmoother
 {
@@ -59,16 +69,12 @@ class NewestLastFixedLagSmoother : public gtsam::IncrementalFixedLagSmoother
    protected:
     /** The constraint groups of an update with these marginalizable keys and
      * new-factor keys, at this current timestamp. */
-    boost::optional<gtsam::FastMap<gtsam::Key, int>> orderingConstraints(
+    gtsam_optional_t<gtsam::FastMap<gtsam::Key, int>> orderingConstraints(
         const gtsam::KeyVector& marginalizableKeys, const gtsam::KeySet& newFactorKeys,
         double currentTimestamp) const;
 
    private:
     bool newestKeysLast_;
 };
-#else
-// Other GTSAM versions keep their own ordering.
-using NewestLastFixedLagSmoother = gtsam::IncrementalFixedLagSmoother;
-#endif
 
 }  // namespace mola::state_estimation_smoother
