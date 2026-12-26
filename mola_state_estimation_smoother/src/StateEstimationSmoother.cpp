@@ -3232,6 +3232,12 @@ std::optional<mrpt::math::TTwist3D> StateEstimationSmoother::estimated_twist(
     {
         return {};
     }
+    // A keyframe may still wait for its first solve (e.g. until the first pose):
+    // all it has is an initial guess.
+    if (state_.gtsam->newValues.exists(V(anchor->kf)))
+    {
+        return {};
+    }
     return predicted_twist_locked(*anchor);
 }
 #endif

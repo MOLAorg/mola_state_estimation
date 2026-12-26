@@ -160,6 +160,28 @@ void test_estimates_do_not_depend_on_the_query()
     }
 }
 
+// A reading of the velocity alone is not solved until there is a pose: no
+// initial guess may be given in the meantime.
+void test_nothing_before_the_first_solve()
+{
+    StateEstimationSmoother est;
+    est.initialize(mrpt::containers::yaml::FromText(make_config(false, false)));
+
+    mrpt::math::TTwist3D twist;
+    twist.vx = 1.0;
+    mrpt::math::CMatrixDouble66 cov;
+    cov.setDiagonal(1e-4);
+    est.fuse_twist(stamp(0), twist, cov);
+    ASSERT_(!est.estimated_navstate(stamp(0), est.parameters().reference_frame_name).has_value());
+    ASSERT_(!est.estimated_twist(stamp(0), est.parameters().reference_frame_name).has_value());
+
+    fuse_pose_at(est, T);
+    const auto solved = est.estimated_twist(stamp(0), ODOM);
+    ASSERT_(solved.has_value());
+    ASSERT_NEAR_(solved->vx, 1.0, 0.1);
+    check_same_twist(est, 0, ODOM);
+}
+
 void test_async_backend()
 {
     StateEstimationSmoother est;
@@ -187,6 +209,7 @@ int main()
         test_same_twist(false);
         test_same_twist(true);
         test_estimates_do_not_depend_on_the_query();
+        test_nothing_before_the_first_solve();
         test_async_backend();
         std::cout << "Test successful." << std::endl;
 #else
