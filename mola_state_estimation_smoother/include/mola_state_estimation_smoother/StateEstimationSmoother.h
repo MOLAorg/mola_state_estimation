@@ -310,6 +310,15 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     [[nodiscard]] std::optional<NavState> estimated_navstate(
         const mrpt::Clock::time_point& timestamp, const std::string& frame_id) override;
 
+#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_ESTIMATED_TWIST)
+    /** The twist of estimated_navstate(), without computing any marginal
+     *  covariance. It is independent of the frame, so it is also given for an
+     *  unknown one, and while the covariances cannot be determined yet.
+     */
+    [[nodiscard]] std::optional<mrpt::math::TTwist3D> estimated_twist(
+        const mrpt::Clock::time_point& timestamp, const std::string& frame_id) override;
+#endif
+
     /** Implements NavStateFilter::estimated_trajectory().
      *
      *  Returns the smoothed trajectory: each keyframe's pose as it was when it
@@ -1178,6 +1187,15 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     [[nodiscard]] bool has_pending_updates_locked() const;
 
     void remove_kinematic_factor_between(const frame_index_t from, const frame_index_t to);
+
+    struct PredictionAnchor;  //!< The keyframe a prediction starts from
+
+    /// The keyframe closest to `timestamp`, unless it is too far to predict from it.
+    [[nodiscard]] std::optional<PredictionAnchor> prediction_anchor_locked(
+        const mrpt::Clock::time_point& timestamp);
+
+    /// The twist predicted from that keyframe, in the vehicle frame.
+    [[nodiscard]] mrpt::math::TTwist3D predicted_twist_locked(const PredictionAnchor& anchor) const;
 
     /// Gets the latest state of a pose wrt the reference frame ("map")
     [[nodiscard]] NavState get_latest_state_and_covariance(const frame_index_t idx) const;

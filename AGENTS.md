@@ -329,6 +329,8 @@ Other behavior:
   it is served through the reset-time transforms. A frame change
   `transform_frame()` could not apply (it still returns false) is applied by the
   next reset to every segment, and a `reset_motion()` right after it becomes full.
+- `estimated_twist()`: the twist of `estimated_navstate()` without its marginals
+  (synchronous mode). As any query, it solves what is pending first.
 - `estimated_navstate()` returns empty, instead of throwing, while the graph
   cannot be solved yet. Any exception in the solve (`solve_locked()`: update,
   estimate or marginals) is logged and resets the smoother; it never reaches callers.
@@ -594,6 +596,7 @@ MRPT is the `mrpt3` release: MRPT 3 is required, so tests against MRPT 2.x versi
 |---|---|---|---|---|---|
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_FUSE_POSE_DEFERRED` | `StateEstimationSimple.{h,cpp}`, `StateEstimationSmoother.{h,cpp}`, `test-deferred-pose-covariance.cpp`, `test-state-estimation-simple.cpp` | mola_kernel | 3.5.0 | 2026-11-04 | no: jazzy (3.4.0) |
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_RESET_MOTION` | `StateEstimationSmoother.h` | mola_kernel | 3.5.0 | 2026-11-10 | no: jazzy (3.4.0) |
+| `MOLA_KERNEL_NAVSTATE_FILTER_HAS_ESTIMATED_TWIST` | `StateEstimationSmoother.{h,cpp}`, `test-estimated-twist.cpp` | mola_kernel | the release after 3.8.0 | 2026-12-26 | no: not released yet |
 | `__has_include(<mola_kernel/interfaces/ImuBiasSource.h>)` and `__has_include(<mola_imu_preintegration/ImuBiasTracker.h>)` (`MOLA_SMOOTHER_HAS_IMU_BIAS_SOURCE`) | `StateEstimationSmoother.{h,cpp}`, `test-imu-bias-provider.cpp` | mola_kernel, mola_imu_preintegration | 3.5.0, 3.1.0 | 2026-11-04 | no: jazzy (3.4.0, 3.0.1) |
 
 GTSAM checks (`IncrementalFixedLagSmoother.h`, `NoiseModelFactorN.h`, `GTSAM_USES_BOOST`) are not

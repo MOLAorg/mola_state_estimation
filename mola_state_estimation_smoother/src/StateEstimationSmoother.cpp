@@ -3141,6 +3141,101 @@ void StateEstimationSmoother::fuse_twist_locked(
         mrpt::RAD2DEG(std::sqrt(twistCov(4, 4))), mrpt::RAD2DEG(std::sqrt(twistCov(5, 5))));
 }
 
+struct StateEstimationSmoother::PredictionAnchor
+{
+    frame_index_t kf = 0;
+    double        dt = 0;  //!< Time from the keyframe to the prediction [s]
+    /// Rotation in that time from the gyroscope, if it covers it.
+    std::optional<Eigen::Matrix3d> gyroR;
+};
+
+std::optional<StateEstimationSmoother::PredictionAnchor>
+    StateEstimationSmoother::prediction_anchor_locked(const mrpt::Clock::time_point& timestamp)
+{
+    std::optional<PredictionAnchor> ret;
+    mrpt::Clock::time_point         keyframeStamp;
+
+    const auto closestPrior = find_before_after(timestamp, true);
+    for (const auto& it : {closestPrior.first, closestPrior.second})
+    {
+        if (it == state_.stamp2frame_index.getDirectMap().end())
+        {
+            continue;
+        }
+        const auto& [existing_t, frame_idx] = *it;
+
+        const double dt = mrpt::system::timeDifference(existing_t, timestamp);
+        if (!ret.has_value() || std::abs(dt) < std::abs(ret->dt))
+        {
+            ret.emplace();
+            ret->kf       = frame_idx;
+            ret->dt       = dt;
+            keyframeStamp = existing_t;
+        }
+    }
+
+    // The gyroscope rotation from that keyframe to the query, read once: it
+    // decides the limit below and rotates the extrapolations from that keyframe.
+    if (ret.has_value())
+    {
+        ret->gyroR = gyro_rotation_for_prediction(
+            params_, gyroHistory_.get(), mrpt::Clock::toDouble(keyframeStamp),
+            mrpt::Clock::toDouble(timestamp));
+    }
+
+    // Check maximum extrapolation time:
+    if (!ret.has_value() ||
+        std::abs(ret->dt) > prediction_max_time(params_, ret->gyroR.has_value()))
+    {
+        MRPT_LOG_DEBUG_FMT(
+            "[prediction_anchor] Could not find any nearby frame near requested t=%.03f",
+            mrpt::Clock::toDouble(timestamp));
+        return {};
+    }
+    return ret;
+}
+
+mrpt::math::TTwist3D StateEstimationSmoother::predicted_twist_locked(
+    const PredictionAnchor& anchor) const
+{
+    // Extrapolate the low-pass-filtered velocity instead of the boundary
+    // keyframe's raw (noisy) twist, when anchoring on the newest keyframe
+    // (mirrors the async fast-predictor path). A query at the keyframe's own
+    // stamp (in any requested frame) is not an extrapolation: it gets that
+    // keyframe's twist.
+    if (params_.predict_twist_filter_enabled && state_.filtered_predict_twist.has_value() &&
+        !state_.stamp2frame_index.empty() &&
+        anchor.kf == state_.stamp2frame_index.getDirectMap().rbegin()->second &&
+        std::abs(anchor.dt) > SAME_STAMP_TOLERANCE)
+    {
+        return *state_.filtered_predict_twist;
+    }
+    return state_.last_estimated_states.at(anchor.kf).twist;
+}
+
+#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_ESTIMATED_TWIST)
+std::optional<mrpt::math::TTwist3D> StateEstimationSmoother::estimated_twist(
+    const mrpt::Clock::time_point& timestamp, const std::string& frame_id)
+{
+    if (params_.async_backend)
+    {
+        // The fast predictor does not compute any marginal:
+        return NavStateFilter::estimated_twist(timestamp, frame_id);
+    }
+
+    auto lck = mrpt::lockHelper(stateMutex_);
+
+    process_pending_gtsam_updates_locked();
+
+    const auto anchor = prediction_anchor_locked(timestamp);
+    if (!anchor)
+    {
+        return {};
+    }
+    return predicted_twist_locked(*anchor);
+}
+#endif
+
 std::optional<NavState> StateEstimationSmoother::estimated_navstate(
     const mrpt::Clock::time_point& timestamp, const std::string& frame_id)
 {
@@ -3170,49 +3265,9 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
 
     // 2) Get the vehicle state from cached optimized values:
     // Look for the closest frame and extrapolate.
-
-    std::optional<double>        closestFrameDt;
-    double                       closestFrameDtSigned = 0;
-    std::optional<frame_index_t> closesFrameIdx;
-    mrpt::Clock::time_point      closestFrameStamp;
-
-    const auto closestPrior = find_before_after(timestamp, true);
-    for (const auto& it : {closestPrior.first, closestPrior.second})
+    const auto anchor = prediction_anchor_locked(timestamp);
+    if (!anchor)
     {
-        if (it == state_.stamp2frame_index.getDirectMap().end())
-        {
-            continue;
-        }
-        const auto& [existing_t, frame_idx] = *it;
-
-        const double dt    = mrpt::system::timeDifference(existing_t, timestamp);
-        const double dtAbs = std::abs(dt);
-        if (!closestFrameDt.has_value() || dtAbs < *closestFrameDt)
-        {
-            closestFrameDt       = dtAbs;
-            closesFrameIdx       = frame_idx;
-            closestFrameDtSigned = dt;
-            closestFrameStamp    = existing_t;
-        }
-    }
-
-    // The gyroscope rotation from that keyframe to the query, read once: it
-    // decides the limit below and rotates the extrapolations from that keyframe.
-    std::optional<Eigen::Matrix3d> gyroRKf;
-    if (closesFrameIdx.has_value())
-    {
-        gyroRKf = gyro_rotation_for_prediction(
-            params_, gyroHistory_.get(), mrpt::Clock::toDouble(closestFrameStamp),
-            mrpt::Clock::toDouble(timestamp));
-    }
-
-    // Check maximum extrapolation time:
-    if (!closesFrameIdx.has_value() ||
-        *closestFrameDt > prediction_max_time(params_, gyroRKf.has_value()))
-    {
-        MRPT_LOG_DEBUG_FMT(
-            "[estimated_navstate] Could not find any nearby frame near requested t=%.03f",
-            mrpt::Clock::toDouble(timestamp));
         return {};
     }
 
@@ -3229,14 +3284,14 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
     try
     {
         const auto tleMarg = mola::ProfilerEntry(profiler_, "estimated_navstate.marginals.anchor");
-        retKf              = get_latest_state_and_covariance(*closesFrameIdx);
+        retKf              = get_latest_state_and_covariance(anchor->kf);
     }
     catch (const std::exception& e)
     {
         MRPT_LOG_DEBUG_FMT(
             "[estimated_navstate] State for KF %u not ready yet (factor graph likely still "
             "under-constrained): %s",
-            static_cast<unsigned>(*closesFrameIdx), e.what());
+            static_cast<unsigned>(anchor->kf), e.what());
         return {};
     }
 
@@ -3258,27 +3313,16 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
             auto twist_cov = anchorTwistCov;
             for (int i = 0; i < 3; i++)
             {
-                twist_cov(0 + i, 0 + i) += mrpt::square(
-                    params_.sigma_random_walk_acceleration_linear * closestFrameDtSigned);
+                twist_cov(0 + i, 0 + i) +=
+                    mrpt::square(params_.sigma_random_walk_acceleration_linear * anchor->dt);
 
-                twist_cov(3 + i, 3 + i) += mrpt::square(
-                    params_.sigma_random_walk_acceleration_angular * closestFrameDtSigned);
+                twist_cov(3 + i, 3 + i) +=
+                    mrpt::square(params_.sigma_random_walk_acceleration_angular * anchor->dt);
             }
             ret.twist_inv_cov = twist_cov.inverse_LLt();
         }
 
-        // Extrapolate the low-pass-filtered velocity instead of the boundary
-        // keyframe's raw (noisy) twist, when anchoring on the newest keyframe
-        // (mirrors the async fast-predictor path). A query at the keyframe's own
-        // stamp (in any requested frame) is not an extrapolation: it gets that
-        // keyframe's twist.
-        if (params_.predict_twist_filter_enabled && state_.filtered_predict_twist.has_value() &&
-            !state_.stamp2frame_index.empty() &&
-            *closesFrameIdx == state_.stamp2frame_index.getDirectMap().rbegin()->second &&
-            std::abs(closestFrameDtSigned) > SAME_STAMP_TOLERANCE)
-        {
-            ret.twist = *state_.filtered_predict_twist;
-        }
+        ret.twist = predicted_twist_locked(*anchor);
 
         // 3) Produce the pose in the requested frame.
         if (frame_id == params_.reference_frame_name)
@@ -3287,12 +3331,12 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
             // forward with the configured kinematic model, propagating covariance.
             mrpt::poses::CPose3DPDFGaussian anchorPose;
             anchorPose.copyFrom(retKf.pose);
-            const auto& gyroR  = gyroRKf;
+            const auto& gyroR  = anchor->gyroR;
             auto        mapPdf = extrapolate_pose_pdf(
-                       params_, anchorPose, ret.twist, anchorTwistCov, closestFrameDtSigned, true, gyroR);
+                       params_, anchorPose, ret.twist, anchorTwistCov, anchor->dt, true, gyroR);
             apply_pose_sigma_floor(params_, mapPdf);
             ret.pose.copyFrom(mapPdf);
-            navstate_dump_row(timestamp, closestFrameDtSigned, ret);
+            navstate_dump_row(timestamp, anchor->dt, ret);
             return ret;
         }
 
@@ -3306,13 +3350,13 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
             }
             mrpt::poses::CPose3DPDFGaussian anchorPose;
             anchorPose.copyFrom(retKf.pose);
-            const auto& gyroR  = gyroRKf;
+            const auto& gyroR  = anchor->gyroR;
             const auto  mapPdf = extrapolate_pose_pdf(
-                 params_, anchorPose, ret.twist, anchorTwistCov, closestFrameDtSigned, true, gyroR);
+                 params_, anchorPose, ret.twist, anchorTwistCov, anchor->dt, true, gyroR);
             auto enuPdf = georef->T_enu_to_map + mapPdf;
             apply_pose_sigma_floor(params_, enuPdf);
             ret.pose.copyFrom(enuPdf);
-            navstate_dump_row(timestamp, closestFrameDtSigned, ret);
+            navstate_dump_row(timestamp, anchor->dt, ret);
             return ret;
         }
 
@@ -3351,9 +3395,9 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
             }
             mrpt::poses::CPose3DPDFGaussian anchorPose;
             anchorPose.copyFrom(retKf.pose);
-            const auto& gyroR   = gyroRKf;
+            const auto& gyroR   = anchor->gyroR;
             const auto  mapPred = extrapolate_pose_pdf(
-                 params_, anchorPose, ret.twist, anchorTwistCov, closestFrameDtSigned, true, gyroR);
+                 params_, anchorPose, ret.twist, anchorTwistCov, anchor->dt, true, gyroR);
             // Transform the {map}-frame prediction into {odom_i}: pred (-) T_frame_wrt_map.
             // The floor goes on AFTER the conversion: it is a statement about the
             // frame the caller asked for, and the composition mixes the angular
@@ -3361,7 +3405,7 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
             auto framePdf = mapPred - itFrame->second;
             apply_pose_sigma_floor(params_, framePdf);
             ret.pose.copyFrom(framePdf);
-            navstate_dump_row(timestamp, closestFrameDtSigned, ret);
+            navstate_dump_row(timestamp, anchor->dt, ret);
             return ret;
         }
 
