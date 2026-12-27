@@ -455,14 +455,15 @@ class Parameters
      * imu_preintegration (not gyro_only). The constant velocity is used where the
      * readings do not cover the interval, and with a planar motion model. With
      * it, imu_propagation_max_time can be 6 s. */
-    bool accelerometer_propagation = false;
+    bool accelerometer_propagation = true;
 
     /** Least time [s] since the last pose of the odometry source for
      * accelerometer_propagation to act: up to it, the prediction is the one
      * without that option. 0: always acts. The default is as long as the usual
      * max_time_to_use_velocity_model, up to which a constant velocity is trusted
      * alone: several times the period of a LiDAR, so only a gap in its poses gets
-     * there, and well under the gaps that a constant velocity does not bridge. */
+     * there (a source slower than that gets it in every prediction), and well
+     * under the gaps that a constant velocity does not bridge. */
     double accelerometer_propagation_min_time = 0.75;
 
     /** If true, the covariance of a prediction in an odometry source's own
