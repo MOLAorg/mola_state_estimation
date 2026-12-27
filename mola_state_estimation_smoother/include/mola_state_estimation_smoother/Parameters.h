@@ -462,7 +462,8 @@ class Parameters
      * without that option. 0: always acts. The default is as long as the usual
      * max_time_to_use_velocity_model, up to which a constant velocity is trusted
      * alone: several times the period of a LiDAR, so only a gap in its poses gets
-     * there, and well under the gaps that a constant velocity does not bridge. */
+     * there (a source slower than that gets it in every prediction), and well
+     * under the gaps that a constant velocity does not bridge. */
     double accelerometer_propagation_min_time = 0.75;
 
     /** If true, the covariance of a prediction in an odometry source's own
