@@ -33,6 +33,14 @@
 
 namespace mola::state_estimation_smoother
 {
+/** Attitude and velocity of the vehicle at an instant, as solved. */
+struct MotionState
+{
+    double          t = 0;  //!< [s]
+    Eigen::Matrix3d R_enu_vehicle;  //!< z up
+    Eigen::Vector3d velocity;  //!< [m/s], in the vehicle frame
+};
+
 /** An immutable snapshot of everything the read side of the smoother needs,
  *  produced once per backend solve and published atomically as a
  *  std::shared_ptr<const Snapshot>.
@@ -75,6 +83,7 @@ struct Snapshot
     {
         mrpt::Clock::time_point         stamp;
         mrpt::poses::CPose3DPDFGaussian pose;  //!< in {odom_i}
+        std::optional<MotionState>      motion;  //!< for accelerometer_propagation only
     };
     std::map<odometry_frameid_t, RawSourcePose> lastRawPoseBySource;
 

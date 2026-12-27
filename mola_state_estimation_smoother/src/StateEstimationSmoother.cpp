@@ -1955,7 +1955,16 @@ void StateEstimationSmoother::add_to_gyro_history(const mrpt::obs::CObservationI
     const Eigen::Vector3d wSensor(
         imu.get(mrpt::obs::IMU_WX), imu.get(mrpt::obs::IMU_WY), imu.get(mrpt::obs::IMU_WZ));
     const Eigen::Matrix3d R_bs = imu.sensorPose.getRotationMatrix().asEigen();
-    gyroHistory_->add(imu.sensorLabel, mrpt::Clock::toDouble(imu.timestamp), R_bs * wSensor);
+
+    std::optional<Eigen::Vector3d> f;
+    if (params_.accelerometer_propagation && imu.has(mrpt::obs::IMU_X_ACC) &&
+        imu.has(mrpt::obs::IMU_Y_ACC) && imu.has(mrpt::obs::IMU_Z_ACC))
+    {
+        f = R_bs * Eigen::Vector3d(
+                       imu.get(mrpt::obs::IMU_X_ACC), imu.get(mrpt::obs::IMU_Y_ACC),
+                       imu.get(mrpt::obs::IMU_Z_ACC));
+    }
+    gyroHistory_->add(imu.sensorLabel, mrpt::Clock::toDouble(imu.timestamp), R_bs * wSensor, f);
 }
 
 void StateEstimationSmoother::update_gyro_history_bias_locked()
@@ -1977,6 +1986,46 @@ void StateEstimationSmoother::update_gyro_history_bias_locked()
         return;
     }
     gyroHistory_->set_bias(g.rawImuRotation.rotate(g.lastBias.gyroscope()));
+    if (g.pimParams && !params_.imu_preintegration.gyro_only)
+    {
+        gyroHistory_->set_accelerometer(
+            g.rawImuRotation.rotate(g.lastBias.accelerometer()),
+            g.pimParams->body_P_sensor->translation(), accScale_);
+    }
+}
+
+std::optional<MotionState> StateEstimationSmoother::motion_for_prediction_locked(
+    const mrpt::Clock::time_point& stamp) const
+{
+    if (!params_.accelerometer_propagation || params_.enforce_planar_motion ||
+        params_.kinematic_model != KinematicModel::ConstantVelocity ||
+        !state_.last_solved_T_enu_to_map)
+    {
+        return std::nullopt;
+    }
+    const auto& kfs  = state_.stamp2frame_index.getDirectMap();
+    auto        best = kfs.lower_bound(stamp);
+    if (best == kfs.end() ||
+        (best != kfs.begin() && stamp - std::prev(best)->first < best->first - stamp))
+    {
+        if (best == kfs.begin())
+        {
+            return std::nullopt;  // no keyframes
+        }
+        --best;
+    }
+    const auto it = state_.last_estimated_states.find(best->second);
+    if (it == state_.last_estimated_states.end())
+    {
+        return std::nullopt;
+    }
+    const auto& tw = it->second.twist;
+    MotionState m;
+    m.t = mrpt::Clock::toDouble(best->first);
+    m.R_enu_vehicle =
+        (*state_.last_solved_T_enu_to_map + it->second.pose).getRotationMatrix().asEigen();
+    m.velocity = {tw.vx, tw.vy, tw.vz};
+    return m;
 }
 
 void StateEstimationSmoother::fuse_imu_locked(const mrpt::obs::CObservationIMU& rawImu)
@@ -3378,6 +3427,10 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
         {
             return {};
         }
+        const auto imuTranslation = imu_translation_for_prediction(
+            params_, gyroR ? gyroHistory_.get() : nullptr,
+            motion_for_prediction_locked(rawAnchor.stamp), mrpt::Clock::toDouble(rawAnchor.stamp),
+            mrpt::Clock::toDouble(timestamp));
 
         // The anchor is the front end's own near-exact pose in {odom_i}, so
         // prediction uncertainty is dominated by the one-step extrapolation, not
@@ -3393,12 +3446,14 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
                 prediction_twist_cov_from_residuals(
                     params_, itRes->second.varRate, anchorTwistCov, state_.last_input_gap_end,
                     rawAnchor.stamp),
-                dtPred, false /* no random walk: in the residuals already */, gyroR);
+                dtPred, false /* no random walk: in the residuals already */, gyroR,
+                imuTranslation);
         }
         else
         {
             rawPdf = extrapolate_pose_pdf(
-                params_, rawAnchor.pose, ret.twist, anchorTwistCov, dtPred, true, gyroR);
+                params_, rawAnchor.pose, ret.twist, anchorTwistCov, dtPred, true, gyroR,
+                imuTranslation);
         }
         if (prediction_split_dump_enabled())
         {
@@ -3418,7 +3473,7 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
                                     params_, varRate, anchorTwistCov, state_.last_input_gap_end,
                                     rawAnchor.stamp)
                               : anchorTwistCov,
-                fromResiduals, resCount, varRate, dtPred, gyroR, rawPdf.cov);
+                fromResiduals, resCount, varRate, dtPred, gyroR, imuTranslation, rawPdf.cov);
         }
         apply_pose_sigma_floor(params_, rawPdf);
         ret.pose.copyFrom(rawPdf);
@@ -6402,7 +6457,8 @@ std::shared_ptr<const Snapshot> StateEstimationSmoother::build_snapshot_locked()
     // Each source's own last raw pose in {odom_i}, for the frame-local path.
     for (const auto& [id, raw] : state_.last_raw_pose_by_source)
     {
-        snap->lastRawPoseBySource[id] = Snapshot::RawSourcePose{raw.stamp, raw.pose};
+        snap->lastRawPoseBySource[id] =
+            Snapshot::RawSourcePose{raw.stamp, raw.pose, motion_for_prediction_locked(raw.stamp)};
     }
     for (const auto& [id, res] : state_.prediction_residuals)
     {

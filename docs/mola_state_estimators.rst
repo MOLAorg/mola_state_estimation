@@ -729,7 +729,21 @@ The factor graph of a typical configuration (wheel odometry, IMUs and GNSS) is i
 (before or after it) and extrapolates its pose with its estimated body twist, with the constant
 velocity model of :ref:`section 1 <mola_sta_est_index>`, so its uncertainty grows with the time
 difference. A request farther than ``max_time_to_use_velocity_model`` from every keyframe returns
-no estimate.
+no estimate. The rotation follows the gyroscope readings received since then, if any
+(``imu_propagation``, on by default).
+
+**Gaps in the poses of an odometry source.** In the frame of an odometry source, the prediction starts
+at the last pose of that source. After a gap in its poses, e.g. a hole in the LiDAR data while the IMU
+goes on, the translation may integrate the accelerometer as well (``accelerometer_propagation``, env.
+variable ``MOLA_NAVSTATE_ACC_PROPAGATION``, off by default), which bridges longer gaps than a constant
+velocity. It acts only later than ``accelerometer_propagation_min_time`` (0.75 s, env. variable
+``MOLA_NAVSTATE_ACC_PROPAGATION_MIN_TIME``) after the last pose, so nothing changes while the poses keep
+coming; 0 makes it act always. It needs ``imu_preintegration``, which estimates the velocity, the
+vertical and the biases, and falls back to the constant velocity where readings are missing.
+Predictions reach ``imu_propagation_max_time`` (3 s) after the last pose; with the accelerometer, 6 s is
+adequate (``MOLA_NAVSTATE_IMU_PROPAGATION_MAX_TIME=6``): the error of a blind prediction stays under
+1 m, 90 % of the times, for some 4 to 6 s, against 2 s with a constant velocity, though only for 2 to
+2.6 s on stairs and in shafts.
 
 
 5.1. Kinematic factors

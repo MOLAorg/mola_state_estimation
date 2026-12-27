@@ -86,6 +86,7 @@ namespace mola::state_estimation_smoother
 struct Snapshot;
 class FastPredictor;
 class GyroHistory;
+struct MotionState;
 
 /** Sliding window Factor-graph data fusion for odometry, IMU, GNSS, and SE(3)
  * pose/twist estimations.
@@ -920,7 +921,12 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     /// Feeds gyroHistory_ (Parameters::imu_propagation). Takes no stateMutex_.
     void add_to_gyro_history(const mrpt::obs::CObservationIMU& imu);
 
-    /// The gyroscope bias of the first preintegrated IMU, to gyroHistory_.
+    /// The last solved motion at the keyframe closest to an instant, if
+    /// Parameters::accelerometer_propagation needs it.
+    [[nodiscard]] std::optional<MotionState> motion_for_prediction_locked(
+        const mrpt::Clock::time_point& stamp) const;
+
+    /// The biases of the first preintegrated IMU, to gyroHistory_.
     void update_gyro_history_bias_locked();
 
     /// Offers the preintegration biases of the newest solved keyframe as a

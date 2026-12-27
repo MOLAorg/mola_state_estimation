@@ -81,7 +81,9 @@ void prediction_split_dump(
     const mrpt::poses::CPose3DPDFGaussian& anchor, const mrpt::math::TTwist3D& twist,
     const mrpt::math::CMatrixDouble66& incrementTwistCov, const bool fromResiduals,
     const long residualCount, const std::array<double, 6>& varRate, const double dt,
-    const std::optional<Eigen::Matrix3d>& gyroRotation, const mrpt::math::CMatrixDouble66& totalCov)
+    const std::optional<Eigen::Matrix3d>& gyroRotation,
+    const std::optional<Eigen::Vector3d>& imuTranslation,
+    const mrpt::math::CMatrixDouble66&    totalCov)
 {
     std::ofstream* st = dump_stream();
     if (!st)
@@ -92,11 +94,13 @@ void prediction_split_dump(
     // The same extrapolation as the prediction, with one input covariance
     // zeroed at a time (the residual rates already include the random walk):
     const auto transported = extrapolate_pose_pdf(
-        params, anchor, twist, mrpt::math::CMatrixDouble66::Zero(), dt, false, gyroRotation);
+        params, anchor, twist, mrpt::math::CMatrixDouble66::Zero(), dt, false, gyroRotation,
+        imuTranslation);
     const mrpt::poses::CPose3DPDFGaussian zeroCovAnchor(
         anchor.mean, mrpt::math::CMatrixDouble66::Zero());
     const auto increment = extrapolate_pose_pdf(
-        params, zeroCovAnchor, twist, incrementTwistCov, dt, !fromResiduals, gyroRotation);
+        params, zeroCovAnchor, twist, incrementTwistCov, dt, !fromResiduals, gyroRotation,
+        imuTranslation);
 
     // The frame, quoted (CSV) with any inner quote doubled:
     std::string frameField = "\"";

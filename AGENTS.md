@@ -286,6 +286,20 @@ Other behavior:
   both prediction paths, fed the same gyroscope rotation the prediction then uses, read
   once; the prediction-residual statistics keep 0.75 s). The
   history keeps the largest of both and `sliding_window_length`, plus 1 s.
+- Accelerometer propagation (`accelerometer_propagation`, default off, env
+  `MOLA_NAVSTATE_ACC_PROPAGATION`): later than `accelerometer_propagation_min_time`
+  (0.75 s, env `..._MIN_TIME`; 0 = always) after a source's last raw pose, the
+  translation of a frame-local prediction integrates the specific force since that pose
+  (`imu_translation_for_prediction()`, `GyroHistory::increment_between()`), from the
+  solved velocity and attitude of its keyframe (`motion_for_prediction_locked()`;
+  `Snapshot::RawSourcePose::motion` in async mode), not from the filtered twist. Bias,
+  units and lever arm from the preintegrated IMU. Twist and covariance unchanged.
+  Same coverage rules as the gyroscope; also constant velocity with a planar model
+  (`test-accelerometer-propagation`). Shocks are integrated: dropping the interval
+  for one reading over some g loses long holes. It is for holes in the LiDAR data of
+  2 s and more, with 6 s of `imu_propagation_max_time` if needed. Acting always brings
+  predictions closer to the next pose, but does not lower the error of a LiDAR odometry
+  on average, and raises it by a fifth on flat open ground, where the prior holds the plan.
 - Prediction covariance in an odometry source's frame
   (`predict_covariance_from_residuals`, default on): twist covariance from the
   running mean (`predict_residual_time_const`) of that source's squared

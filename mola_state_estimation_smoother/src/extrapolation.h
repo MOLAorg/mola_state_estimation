@@ -36,6 +36,7 @@
 #include <optional>
 
 #include "GyroHistory.h"
+#include "Snapshot.h"
 
 namespace mola::state_estimation_smoother
 {
@@ -107,7 +108,8 @@ inline mrpt::poses::CPose3D body_twist_delta(
 inline mrpt::poses::CPose3DPDFGaussian extrapolate_pose_pdf(
     const Parameters& params, const mrpt::poses::CPose3DPDFGaussian& anchorPose,
     const mrpt::math::TTwist3D& twist, const mrpt::math::CMatrixDouble66& twistCov, double dt,
-    bool addRandomWalk = true, const std::optional<Eigen::Matrix3d>& gyroRotation = std::nullopt)
+    bool addRandomWalk = true, const std::optional<Eigen::Matrix3d>& gyroRotation = std::nullopt,
+    const std::optional<Eigen::Vector3d>& imuTranslation = std::nullopt)
 {
     mrpt::poses::CPose3DPDFGaussian deltaPdf;
     deltaPdf.mean = body_twist_delta(params, twist, dt);
@@ -115,6 +117,13 @@ inline mrpt::poses::CPose3DPDFGaussian extrapolate_pose_pdf(
     {
         // The measured rotation replaces the one of the constant twist:
         deltaPdf.mean.setRotationMatrix(mrpt::math::CMatrixDouble33(*gyroRotation));
+    }
+    if (imuTranslation)
+    {
+        // Likewise for the translation:
+        deltaPdf.mean.x(imuTranslation->x());
+        deltaPdf.mean.y(imuTranslation->y());
+        deltaPdf.mean.z(imuTranslation->z());
     }
 
     mrpt::math::CMatrixDouble66 incrCov = twistCov;
@@ -163,6 +172,50 @@ inline std::optional<Eigen::Matrix3d> gyro_rotation_for_prediction(
         R                = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
     }
     return R;
+}
+
+/** Parameters::accelerometer_propagation: the translation measured by the IMU
+ *  between a prediction anchor at t0 and the query at t1 [s], in the vehicle
+ *  frame at t0, or nothing (disabled, not over accelerometer_propagation_min_time,
+ *  no motion state, or readings not covering the interval). `state` is that of the
+ *  keyframe closest to the anchor: it is carried to t0 with the same readings. */
+inline std::optional<Eigen::Vector3d> imu_translation_for_prediction(
+    const Parameters& params, const GyroHistory* imu, const std::optional<MotionState>& state,
+    double t0, double t1)
+{
+    if (!params.accelerometer_propagation || !imu || !state ||
+        t1 - t0 <= params.accelerometer_propagation_min_time)
+    {
+        return std::nullopt;
+    }
+    const auto d = imu->increment_between(t0, t1);
+    if (!d)
+    {
+        return std::nullopt;
+    }
+    const Eigen::Vector3d g(0, 0, -params.imu_preintegration.gravity);
+    Eigen::Matrix3d       R = state->R_enu_vehicle;
+    Eigen::Vector3d       v = R * state->velocity;
+    if (state->t != t0)
+    {
+        const auto c = imu->increment_between(std::min(state->t, t0), std::max(state->t, t0));
+        if (!c)
+        {
+            return std::nullopt;
+        }
+        if (state->t < t0)
+        {
+            v += g * (t0 - state->t) + R * c->v;
+            R = R * c->R;
+        }
+        else
+        {
+            R = R * c->R.transpose();
+            v -= g * (state->t - t0) + R * c->v;
+        }
+    }
+    const double dt = t1 - t0;
+    return Eigen::Vector3d(R.transpose() * (v * dt + 0.5 * g * dt * dt) + d->p);
 }
 
 /** The longest |dt| [s] a prediction may extrapolate from its anchor:

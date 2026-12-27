@@ -221,6 +221,9 @@ std::optional<NavState> FastPredictor::predict(
         {
             return std::nullopt;
         }
+        const auto imuTranslation = imu_translation_for_prediction(
+            params, gyroR ? gyro_.get() : nullptr, rawAnchor.motion,
+            mrpt::Clock::toDouble(rawAnchor.stamp), mrpt::Clock::toDouble(t_query));
         mrpt::poses::CPose3DPDFGaussian rawPdf;
         const auto                      itRes = snap->predictionVarRate.find(itRaw->first);
         const bool                      fromResiduals =
@@ -231,12 +234,14 @@ std::optional<NavState> FastPredictor::predict(
                 params, rawAnchor.pose, ret.twist,
                 prediction_twist_cov_from_residuals(
                     params, itRes->second, anchorTwistCov, snap->lastInputGapEnd, rawAnchor.stamp),
-                dtPred, false /* no random walk: in the residuals already */, gyroR);
+                dtPred, false /* no random walk: in the residuals already */, gyroR,
+                imuTranslation);
         }
         else
         {
             rawPdf = extrapolate_pose_pdf(
-                params, rawAnchor.pose, ret.twist, anchorTwistCov, dtPred, true, gyroR);
+                params, rawAnchor.pose, ret.twist, anchorTwistCov, dtPred, true, gyroR,
+                imuTranslation);
         }
         if (prediction_split_dump_enabled())
         {
@@ -253,7 +258,7 @@ std::optional<NavState> FastPredictor::predict(
                     ? prediction_twist_cov_from_residuals(
                           params, varRate, anchorTwistCov, snap->lastInputGapEnd, rawAnchor.stamp)
                     : anchorTwistCov,
-                fromResiduals, -1, varRate, dtPred, gyroR, rawPdf.cov);
+                fromResiduals, -1, varRate, dtPred, gyroR, imuTranslation, rawPdf.cov);
         }
         apply_pose_sigma_floor(params, rawPdf);
         ret.pose.copyFrom(rawPdf);
