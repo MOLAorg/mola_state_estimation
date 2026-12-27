@@ -50,6 +50,7 @@ void prediction_split_dump(
     const mrpt::math::CMatrixDouble66& incrementTwistCov, bool fromResiduals, long residualCount,
     const std::array<double, 6>& varRate, double dt,
     const std::optional<Eigen::Matrix3d>& gyroRotation,
+    const std::optional<Eigen::Vector3d>& imuTranslation,
     const mrpt::math::CMatrixDouble66&    totalCov);
 
 }  // namespace mola::state_estimation_smoother
