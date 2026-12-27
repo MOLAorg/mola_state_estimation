@@ -455,7 +455,7 @@ class Parameters
      * imu_preintegration (not gyro_only). The constant velocity is used where the
      * readings do not cover the interval, and with a planar motion model. With
      * it, imu_propagation_max_time can be 6 s. */
-    bool accelerometer_propagation = false;
+    bool accelerometer_propagation = true;
 
     /** Least time [s] since the last pose of the odometry source for
      * accelerometer_propagation to act: up to it, the prediction is the one

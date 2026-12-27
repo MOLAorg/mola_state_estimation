@@ -734,8 +734,8 @@ no estimate. The rotation follows the gyroscope readings received since then, if
 
 **Gaps in the poses of an odometry source.** In the frame of an odometry source, the prediction starts
 at the last pose of that source. After a gap in its poses, e.g. a hole in the LiDAR data while the IMU
-goes on, the translation may integrate the accelerometer as well (``accelerometer_propagation``, env.
-variable ``MOLA_NAVSTATE_ACC_PROPAGATION``, off by default), which bridges longer gaps than a constant
+goes on, the translation integrates the accelerometer as well (``accelerometer_propagation``, env.
+variable ``MOLA_NAVSTATE_ACC_PROPAGATION``, on by default), which bridges longer gaps than a constant
 velocity. It acts only later than ``accelerometer_propagation_min_time`` (0.75 s, env. variable
 ``MOLA_NAVSTATE_ACC_PROPAGATION_MIN_TIME``) after the last pose, so nothing changes while the poses keep
 coming; 0 makes it act always. It needs ``imu_preintegration``, which estimates the velocity, the

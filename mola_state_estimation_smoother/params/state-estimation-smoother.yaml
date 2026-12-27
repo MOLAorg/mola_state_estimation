@@ -208,7 +208,7 @@ params:
   # imu_propagation_max_time can be 6 s: the error of a blind prediction stays under
   # 1 m, 90 % of the times, for some 4 to 6 s (2 s with a constant velocity), or 2 to
   # 2.6 s on stairs and in shafts.
-  accelerometer_propagation: ${MOLA_NAVSTATE_ACC_PROPAGATION|false}
+  accelerometer_propagation: ${MOLA_NAVSTATE_ACC_PROPAGATION|true}
   # It acts only later than this [s] after the last pose; before, predictions are those
   # without it. 0.75 s: as long as a constant velocity is trusted alone
   # (max_time_to_use_velocity_model), which only a gap in the poses exceeds. 0: always,
