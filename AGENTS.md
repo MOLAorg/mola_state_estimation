@@ -295,11 +295,9 @@ Other behavior:
   `Snapshot::RawSourcePose::motion` in async mode), not from the filtered twist. Bias,
   units and lever arm from the preintegrated IMU. Twist and covariance unchanged.
   Same coverage rules as the gyroscope; also constant velocity with a planar model
-  (`test-accelerometer-propagation`). Shocks are integrated: dropping the interval
-  for one reading over some g loses long holes. It is for holes in the LiDAR data of
-  2 s and more, with 6 s of `imu_propagation_max_time` if needed. Acting always brings
-  predictions closer to the next pose, but does not lower the error of a LiDAR odometry
-  on average, and raises it by a fifth on flat open ground, where the prior holds the plan.
+  (`test-accelerometer-propagation`). Shocks are integrated; broken accelerometer
+  readings hold the last good one up to `GyroHistory::MAX_GAP`. With this
+  option, `imu_propagation_max_time` can be 6 s.
 - Prediction covariance in an odometry source's frame
   (`predict_covariance_from_residuals`, default on): twist covariance from the
   running mean (`predict_residual_time_const`) of that source's squared

@@ -167,8 +167,9 @@ class GyroHistory
     }
 
     /** As rotation_between(), with the velocity and position increments of the
-     *  vehicle. Nothing, too, if a reading has no specific force, if that of the
-     *  first one is broken, or before set_accelerometer(). */
+     *  vehicle. Nothing, too, if a reading has no specific force, if the first one
+     *  is broken, or several in a row are for over MAX_GAP, or before
+     *  set_accelerometer(). */
     [[nodiscard]] std::optional<ImuIncrement> increment_between(double t0, double t1) const
     {
         std::lock_guard<std::mutex> lck(mtx_);
@@ -176,6 +177,7 @@ class GyroHistory
         // Of the point where the sensor is, first:
         ImuIncrement                   d;
         std::optional<Eigen::Vector3d> f;
+        double                         brokenTime = 0;
         std::optional<Eigen::Vector3d> w0;
         Eigen::Vector3d                w1;
         const bool                     ok = for_each_step_locked(
@@ -188,9 +190,14 @@ class GyroHistory
                 }
                 if (r.f->allFinite() && accUnits_ * r.f->norm() <= MAX_SPECIFIC_FORCE)
                 {
-                    f = r.f;  // else, the last good one holds
+                    f          = r.f;
+                    brokenTime = 0;
                 }
-                if (!f)
+                else
+                {
+                    brokenTime += dt;  // the last good one holds, for a while
+                }
+                if (!f || brokenTime > MAX_GAP)
                 {
                     return false;
                 }

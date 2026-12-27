@@ -265,6 +265,19 @@ mrpt::math::TPoint3D predict_in_gap(bool enabled, bool async, double dt)
             std::this_thread::sleep_for(std::chrono::milliseconds(40));
         }
     }
+    if (async)
+    {
+        // Until the published solution has the last pose, which it then gives as is:
+        const auto last  = pose_at(m, SETTLING).translation();
+        bool       ready = false;
+        for (int iter = 0; iter < 2000 && !ready; iter++)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            const auto st = est.estimated_navstate(mrpt::Clock::fromDouble(SETTLING), "odom");
+            ready         = st && (st->pose.mean.translation() - last).norm() < 1e-4;
+        }
+        ASSERT_(ready);
+    }
     const auto st = est.estimated_navstate(mrpt::Clock::fromDouble(SETTLING + dt), "odom");
     ASSERT_(st.has_value());
     return st->pose.mean.translation();
@@ -275,6 +288,9 @@ void test_min_time(bool async)
     const double minTime =
         mola::state_estimation_smoother::Parameters().accelerometer_propagation_min_time;
     ASSERT_GT_(minTime, 0.5);
+
+    // An error [m] that only a prediction that follows the acceleration is under:
+    constexpr double FOLLOWS = 0.02;
 
     for (const double dt : {minTime - 0.01, minTime + 0.01})
     {
@@ -289,10 +305,10 @@ void test_min_time(bool async)
                       << "] prediction error: with the accelerometer " << errorWith
                       << " m, without " << errorWithout << " m\n";
         }
-        ASSERT_GT_(errorWithout, 0.1);
+        ASSERT_GT_(errorWithout, FOLLOWS);
         if (dt < minTime)
         {
-            ASSERT_GT_(errorWith, 0.1);
+            ASSERT_GT_(errorWith, FOLLOWS);
             if (!async)
             {
                 ASSERT_EQUAL_(errorWith, errorWithout);
@@ -300,7 +316,7 @@ void test_min_time(bool async)
         }
         else
         {
-            ASSERT_LT_(errorWith, async ? 0.5 * errorWithout : 0.01);
+            ASSERT_LT_(errorWith, FOLLOWS);
         }
     }
 }

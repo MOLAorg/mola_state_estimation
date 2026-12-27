@@ -240,6 +240,63 @@ void test_increment()
     h.add("imu", 1.05, w);
     ASSERT_(!h.increment_between(1.0, 1.05).has_value());
     ASSERT_(h.rotation_between(1.0, 1.05).has_value());
+
+    // Broken readings are bridged up to MAX_GAP, as missing ones:
+    for (const int broken : {9, 11})
+    {
+        GyroHistory g(5.0);
+        g.set_accelerometer(Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), 1.0);
+        for (int i = 0; i <= 60; i++)
+        {
+            const bool   bad = i > 20 && i <= 20 + broken;
+            const double fz  = bad ? std::numeric_limits<double>::quiet_NaN() : 9.81;
+            g.add("imu", 0.005 * i, w, Eigen::Vector3d(0, 0, fz));
+        }
+        ASSERT_EQUAL_(
+            g.increment_between(0.05, 0.3).has_value(), 0.005 * broken < GyroHistory::MAX_GAP);
+        ASSERT_(g.rotation_between(0.05, 0.3).has_value());
+    }
+}
+
+void test_translation_from_keyframe_near_the_pose()
+{
+    // The velocity and attitude may be those of a keyframe some milliseconds before
+    // or after the pose that the prediction starts from. A vehicle that turns while
+    // it accelerates along a fixed direction of the world:
+    mola::state_estimation_smoother::Parameters p;
+    p.accelerometer_propagation = true;
+
+    const double          wz = 1.0;
+    const Eigen::Vector3d accel(2.0, -1.0, 0);
+    const Eigen::Vector3d up(0, 0, p.imu_preintegration.gravity);
+    const auto            R_at = [&](double t)
+    { return Eigen::AngleAxisd(wz * t, Eigen::Vector3d::UnitZ()).toRotationMatrix(); };
+
+    GyroHistory h(5.0);
+    h.set_accelerometer(Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), 1.0);
+    for (int i = 0; i <= 3000; i++)
+    {
+        const double t = 0.001 * i;
+        h.add(
+            "imu", t, Eigen::Vector3d(0, 0, wz),
+            Eigen::Vector3d(R_at(t).transpose() * (accel + up)));
+    }
+
+    const double          t0       = 1.0;
+    const double          dt       = 1.5;
+    const Eigen::Vector3d expected = R_at(t0).transpose() * (accel * (t0 * dt + 0.5 * dt * dt));
+    for (const double tKeyframe : {t0 - 0.03, t0, t0 + 0.03})
+    {
+        mola::state_estimation_smoother::MotionState s;
+        s.t             = tKeyframe;
+        s.R_enu_vehicle = R_at(tKeyframe);
+        s.velocity      = R_at(tKeyframe).transpose() * accel * tKeyframe;
+
+        const auto tr =
+            mola::state_estimation_smoother::imu_translation_for_prediction(p, &h, s, t0, t0 + dt);
+        ASSERT_(tr.has_value());
+        ASSERT_LT_((*tr - expected).norm(), 5e-3);
+    }
 }
 
 void test_old_readings_dropped()
@@ -265,6 +322,7 @@ int main()
         test_non_finite_readings();
         test_planar_prediction_keeps_yaw_only();
         test_increment();
+        test_translation_from_keyframe_near_the_pose();
         test_old_readings_dropped();
         std::cout << "Test successful." << std::endl;
         return 0;
