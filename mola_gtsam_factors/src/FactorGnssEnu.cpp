@@ -12,6 +12,7 @@
  alone or in combination with the complete SLAM system.
 */
 
+#include <gtsam/slam/expressions.h>
 #include <mola_gtsam_factors/FactorGnssEnu.h>
 
 namespace mola::factors
@@ -19,4 +20,12 @@ namespace mola::factors
 
 FactorGnssEnu::FactorGnssEnu() = default;
 
+gtsam::Expression<gtsam::Point3> FactorGnssEnu::expression(
+    const std::array<gtsam::Key, NARY_EXPRESSION_SIZE>& keys) const
+{
+    const gtsam::Pose3_ Pi(keys[0]);
+
+    return {gtsam::transformFrom(Pi, gtsam::Point3_(sensorOnVehicle_))};
 }
+
+}  // namespace mola::factors

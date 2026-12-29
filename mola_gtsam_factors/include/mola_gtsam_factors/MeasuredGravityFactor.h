@@ -24,7 +24,6 @@
 #include <gtsam/geometry/Pose3.h>
 #include <gtsam/nonlinear/ExpressionFactor.h>
 #include <gtsam/nonlinear/expressions.h>
-#include <gtsam/slam/expressions.h>
 #include <mola_gtsam_factors/gtsam_detect_version.h>
 
 namespace mola::factors

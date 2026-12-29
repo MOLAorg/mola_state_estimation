@@ -19,6 +19,7 @@
  * @date   Dec 9, 2025
  */
 
+#include <gtsam/slam/expressions.h>
 #include <mola_gtsam_factors/MeasuredGravityFactor.h>
 
 namespace mola::factors

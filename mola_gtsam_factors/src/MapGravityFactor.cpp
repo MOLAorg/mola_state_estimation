@@ -19,6 +19,7 @@
  * @date   Jun 30, 2026
  */
 
+#include <gtsam/slam/expressions.h>
 #include <mola_gtsam_factors/MapGravityFactor.h>
 
 namespace mola::factors

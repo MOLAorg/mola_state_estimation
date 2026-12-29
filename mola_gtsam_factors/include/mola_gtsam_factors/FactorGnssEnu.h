@@ -29,7 +29,6 @@
 #include <gtsam/inference/Symbol.h>
 #include <gtsam/nonlinear/ExpressionFactor.h>
 #include <gtsam/nonlinear/expressions.h>
-#include <gtsam/slam/expressions.h>
 #include <mola_gtsam_factors/gtsam_detect_version.h>
 
 namespace mola::factors
@@ -151,12 +150,7 @@ class FactorGnssEnu : public gtsam::ExpressionFactorN<
      * @return Expression for antenna position in ENU
      */
     gtsam::Expression<gtsam::Point3> expression(
-        const std::array<gtsam::Key, NARY_EXPRESSION_SIZE>& keys) const override
-    {
-        gtsam::Pose3_ Pi(keys[0]);
-
-        return {gtsam::transformFrom(Pi, gtsam::Point3_(sensorOnVehicle_))};
-    }
+        const std::array<gtsam::Key, NARY_EXPRESSION_SIZE>& keys) const override;
 
     /** Print factor details */
     void print(
