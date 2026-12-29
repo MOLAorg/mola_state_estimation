@@ -4571,15 +4571,15 @@ void StateEstimationSmoother::process_pending_gtsam_updates_locked()
     // synchronous mode, spinOnce(), the backend thread) must never see it.
     try
     {
-        solve_locked();
-
-        // This solve may tell the velocity that the fixes on hold wait for:
-        const size_t onHold = state_.heldGnss.size();
-        fuse_held_gnss_locked();
-        if (state_.heldGnss.size() < onHold)
+        // Each solve may tell the velocity that the GNSS fixes on hold wait for:
+        size_t onHold = 0;
+        do
         {
             solve_locked();
-        }
+            onHold = state_.heldGnss.size();
+            fuse_held_gnss_locked();
+        } while (state_.heldGnss.size() < onHold);
+
         if (state_.solving_T_enu_to_map)
         {
             state_.last_solved_T_enu_to_map = state_.solving_T_enu_to_map;
