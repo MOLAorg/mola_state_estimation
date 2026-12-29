@@ -651,8 +651,9 @@ the full list is in :ref:`Parameters <doxid-classmola_1_1state__estimation__simp
      - 0.75 s
      - Maximum extrapolation time since the last observation.
    * - ``sigma_random_walk_acceleration_linear`` / ``_angular``
-     - 1.0 m/s², 10.0 rad/s²
-     - Unmodeled acceleration; velocity filter process noise.
+     - 5.0 m/s², 10.0 rad/s²
+     - Unmodeled acceleration; velocity filter process noise. Without an IMU, too low a linear value makes
+       the predicted speed lag behind a vehicle that speeds up or brakes.
    * - ``sigma_relative_pose_linear`` / ``_angular``
      - 0.5 m, 0.1 rad
      - Constant floor of the predicted pose uncertainty (tightness of the ICP prior).
