@@ -219,6 +219,8 @@ void Parameters::loadFrom(const mrpt::containers::yaml& cfg)
     ASSERT_GE_(gnss_gate_reacquire_after, 0);
     ASSERT_GT_(gnss_max_plausible_speed, 0.0);
     ASSERT_GE_(gnss_datum_min_consistent_fixes, 1);
+    MCP_LOAD_OPT(cfg, gnss_max_hold_after_imu_gap);
+    ASSERT_GE_(gnss_max_hold_after_imu_gap, 0.0);
     MCP_LOAD_OPT(cfg, gnss_min_sigma_floor_xy);
     MCP_LOAD_OPT(cfg, gnss_min_sigma_floor_z);
     ASSERT_GE_(gnss_min_sigma_floor_xy, 0.0);

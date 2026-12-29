@@ -287,6 +287,7 @@ class StateEstimationSmoother : public mola::NavStateFilter,
         size_t reacquired_by_continuity = 0;  //!< of them, by gnss_gate_reacquire_max_sigma
         size_t datum_restarts           = 0;  //!< datum candidates dropped as inconsistent
         size_t bias_restarts = 0;  //!< GNSS bias chains restarted (gnss_bias_restart_sigmas)
+        size_t held          = 0;  //!< fixes that had to wait (gnss_max_hold_after_imu_gap)
     };
     [[nodiscard]] GnssGateStats gnss_gate_stats() const;
 
@@ -703,6 +704,9 @@ class StateEstimationSmoother : public mola::NavStateFilter,
         };
         GnssGate gnssGate;
 
+        /// Fixes not fused yet, oldest first: see gnss_max_hold_after_imu_gap
+        std::deque<mrpt::obs::CObservationGPS> heldGnss;
+
         /// Flag to track if we've already published the estimated geo-ref
         bool estimated_georef_published = false;
         /// Whether that publication was already logged at INFO level
@@ -1058,9 +1062,21 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     std::optional<GnssBiasEstimate> predicted_gnss_bias_locked(
         const std::string& label, const mrpt::Clock::time_point& t);
     void fuse_gnss_locked(const mrpt::obs::CObservationGPS& gps);
+    /// Fuses, in order, the fixes in State::heldGnss that need not wait any longer.
+    void fuse_held_gnss_locked();
+    void fuse_gnss_now_locked(const mrpt::obs::CObservationGPS& gps);
     void fuse_twist_locked(
         const mrpt::Clock::time_point& timestamp, const mrpt::math::TTwist3D& twist,
         const mrpt::math::CMatrixDouble66& twistCov);
+    /// Whether a fix must wait, see Parameters::gnss_max_hold_after_imu_gap.
+    [[nodiscard]] bool must_hold_gnss_locked(const mrpt::Clock::time_point& fixStamp);
+    /// Whether nothing observed the velocity yet after a gap in the IMU readings that
+    /// started with a source of poses or odometry alive.
+    [[nodiscard]] bool velocity_unknown_after_gap_locked();
+    /// Largest solved variance among the axes of a velocity V(k), or of the position of
+    /// a pose T(k); empty if it cannot be computed.
+    [[nodiscard]] std::optional<double> max_linear_variance_locked(uint64_t key) const;
+
     [[nodiscard]] frame_index_t create_or_get_keyframe_by_timestamp_locked(
         const mrpt::Clock::time_point& t,
         const std::optional<double>& overrideCloseEnough = std::nullopt, bool pickClosest = false);

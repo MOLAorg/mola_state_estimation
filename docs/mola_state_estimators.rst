@@ -506,7 +506,9 @@ taken from ``/tf`` (or from ``fixed_sensor_pose`` if ``use_fixed_sensor_pose: tr
        the nominal gate, over ``gnss_gate_reacquire_after`` fixes and
        ``gnss_gate_reacquire_min_path`` of motion, and their height passes the gate; a jump of
        the residual (e.g. a wrong RTK fix) starts over both that chain and the run of rejected
-       fixes. With
+       fixes. After a gap in the IMU readings, fixes wait until new poses or odometry make the
+       velocity known again, for up to ``gnss_max_hold_after_imu_gap`` seconds
+       (``MOLA_NAVSTATE_GNSS_MAX_HOLD``, 2 s by default, 0 disables it). With
        ``estimate_geo_reference``, the datum is only set after a few mutually consistent fixes.
        Requires a geo-reference:
        either estimated (``estimate_geo_reference: true``) or fixed (``fixed_geo_reference``,

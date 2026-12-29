@@ -422,3 +422,10 @@ mola_add_test(
   LINK_LIBRARIES
     mola::mola_state_estimation_smoother
 )
+
+mola_add_test(
+  TARGET  test-gnss-after-imu-gap
+  SOURCES test-gnss-after-imu-gap.cpp
+  LINK_LIBRARIES
+    mola::mola_state_estimation_smoother
+)

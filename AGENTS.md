@@ -82,7 +82,7 @@ Sliding-window factor-graph smoother on GTSAM's iSAM2
 | ROS 2 launches | `ros2-launchs/ros2-state-estimator.launch.py`, `ros2-fuse-two-odometries.launch.py`, `ros2-demo-simulated-sensors.launch.py` (+ `rviz2/state_estimation_demo.rviz`) |
 | MOLA-CLI launches | `mola-cli-launchs/state_estimator_ros2.yaml`, `demo_lidar_odom_plus_wheel_odom_fusion.yaml` |
 | CLI app | `apps/mola-navstate-cli.cpp` |
-| Unit tests (56) | `tests/test-*.cpp` |
+| Unit tests (61) | `tests/test-*.cpp` |
 | Integration tests | `test/integration/test_*.py` (real time; run serially) |
 
 Structure:
@@ -188,6 +188,13 @@ Sensor inputs:
   `gnss_nearby_keyframe_stamp_tolerance`; a nonzero time offset uses
   `FactorGnssMapEnuConstVel`, which moves the antenna to the fix time with that
   keyframe's `V`/`W`.
+- After a gap in the preintegrated IMU (`max_reading_gap`) that started with poses or
+  odometry alive, nothing observes the velocity until new ones arrive
+  (`velocity_unknown_after_gap_locked()`: marginal of the newest `V(k)`). Fixes wait
+  meanwhile in `State::heldGnss`, up to `gnss_max_hold_after_imu_gap` (2 s, 0 = off), or
+  one a few ms away from a pose would set the velocity from their disagreement. If the
+  poses do not come back, the fixes are then fused with a gate as wide as the solved
+  position covariance. `test-gnss-after-imu-gap`.
 - GNSS receiver bias states (off unless `gnss_bias_sigma_xy` > 0 and a receiver matches
   `gnss_bias_labels_re`): a Gauss-Markov chain of ENU biases per receiver
   (`gnss_bias_variable_locked()`, `gnss_bias_key()`, `GaussMarkovPoint3`) observed through
