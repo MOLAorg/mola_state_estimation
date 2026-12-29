@@ -446,6 +446,10 @@ params:
   gnss_max_plausible_speed: ${MOLA_NAVSTATE_GNSS_MAX_SPEED|50.0}  # [m/s]
   gnss_datum_min_consistent_fixes: ${MOLA_NAVSTATE_GNSS_DATUM_MIN_FIXES|3}
 
+  # After a gap in the IMU, fixes wait until new poses or odometry make the velocity
+  # known again, for this long at most [s]. 0 = fuse them at once.
+  gnss_max_hold_after_imu_gap: ${MOLA_NAVSTATE_GNSS_MAX_HOLD|2.0}
+
   # GNSS receiver bias states (see Parameters.h): a slowly varying position offset
   # per receiver (Gauss-Markov, stationary sigma and correlation time), for low-cost
   # receivers whose error is mostly bias. The receiver sigmas then stand for the white

@@ -169,6 +169,10 @@ constexpr double MAX_BIAS_PRIOR_TO_LINK_SIGMA_RATIO = 1000.0;
 constexpr double GNSS_RESIDUAL_CHAIN_MAX_GAP         = 5.0;
 constexpr size_t GNSS_RESIDUAL_CHAIN_MIN_OUT_OF_GATE = 3;
 
+// After a gap in the IMU, the velocity is known again once its sigma is below this [m/s]
+// (see Parameters::gnss_max_hold_after_imu_gap):
+constexpr double KNOWN_VELOCITY_MAX_SIGMA = 0.5;
+
 // GNSS receiver bias chains (Parameters::gnss_bias_sigma_xy): symbol characters of
 // their variables, one per receiver.
 constexpr std::array<char, 4> GNSS_BIAS_SYMBOLS = {'G', 'H', 'J', 'K'};
@@ -668,6 +672,10 @@ struct StateEstimationSmoother::GtsamImpl
     std::string                                   rawImuLabel;  //!< the IMU in use
     std::optional<std::regex>                     rawImuLabelRe;
     gtsam_shared_ptr<gtsam::PreintegrationParams> pimParams;
+    /// Stamp [s] of the first reading after the latest gap in `rawImu`, if there were
+    /// poses or odometry before it, until the velocity is known again (see
+    /// velocity_unknown_after_gap_locked())
+    std::optional<double> rawImuGapEnd;
     /// Gyroscope-only preintegration (imu_preintegration.gyro_only)
     gtsam_shared_ptr<gtsam::PreintegratedRotationParams> ahrsParams;
     gtsam::Rot3                                          rawImuRotation;  //!< sensor -> vehicle
@@ -2486,6 +2494,93 @@ void StateEstimationSmoother::fuse_gnss_locked(const mrpt::obs::CObservationGPS&
         return;
     }
     note_input_locked(gps.timestamp);
+
+    // All fixes go through the queue, so they are fused in order:
+    state_.heldGnss.push_back(gps);
+    fuse_held_gnss_locked();
+    if (!state_.heldGnss.empty())
+    {
+        gnssGateStats_.held++;
+        MRPT_LOG_DEBUG_FMT(
+            "[fuse_gnss]: t=%f held until the velocity is known after a gap in the IMU",
+            mrpt::Clock::toDouble(gps.timestamp));
+    }
+}
+
+void StateEstimationSmoother::fuse_held_gnss_locked()
+{
+    auto& held = state_.heldGnss;
+    while (!held.empty() && !must_hold_gnss_locked(held.front().timestamp))
+    {
+        const auto gps = std::move(held.front());
+        held.pop_front();
+        fuse_gnss_now_locked(gps);
+    }
+}
+
+bool StateEstimationSmoother::must_hold_gnss_locked(const mrpt::Clock::time_point& fixStamp)
+{
+    if (!velocity_unknown_after_gap_locked())
+    {
+        return false;
+    }
+    // In data time. Whatever happens to the other sensors, no fix waits forever:
+    const double maxHold =
+        std::min(params_.gnss_max_hold_after_imu_gap, 0.5 * params_.sliding_window_length);
+    const double since = std::min(*state_.gtsam->rawImuGapEnd, key_stamp_seconds(fixStamp));
+    return key_stamp_seconds(*state_.newest_input_stamp) - since < maxHold;
+}
+
+bool StateEstimationSmoother::velocity_unknown_after_gap_locked()
+{
+    auto& g = *state_.gtsam;
+    if (!g.rawImuGapEnd)
+    {
+        return false;
+    }
+    // That of the newest solved keyframe, if it is after the gap already:
+    const auto kf = newest_solved_keyframe_locked();
+    if (kf && key_stamp_seconds(state_.stamp2frame_index.inverse(*kf)) >= *g.rawImuGapEnd)
+    {
+        const auto var = max_linear_variance_locked(V(*kf));
+        if (var && *var < mrpt::square(KNOWN_VELOCITY_MAX_SIGMA))
+        {
+            g.rawImuGapEnd.reset();
+        }
+    }
+    return g.rawImuGapEnd.has_value();
+}
+
+std::optional<StateEstimationSmoother::frame_index_t>
+    StateEstimationSmoother::newest_solved_keyframe_locked() const
+{
+    const auto& kfs = state_.stamp2frame_index.getDirectMap();
+    for (auto it = kfs.rbegin(); it != kfs.rend(); ++it)
+    {
+        if (!state_.gtsam->newValues.exists(T(it->second)))
+        {
+            return it->second;
+        }
+    }
+    return {};
+}
+
+std::optional<double> StateEstimationSmoother::max_linear_variance_locked(const uint64_t key) const
+{
+    try
+    {
+        const gtsam::Vector var = state_.gtsam->smoother->marginalCovariance(key).diagonal();
+        return var.tail<3>().maxCoeff();
+    }
+    catch (const std::exception& e)
+    {
+        MRPT_LOG_THROTTLE_DEBUG_FMT(5.0, "max_linear_variance_locked: %s", e.what());
+        return {};
+    }
+}
+
+void StateEstimationSmoother::fuse_gnss_now_locked(const mrpt::obs::CObservationGPS& gps)
+{
     const auto& gga = gps.getMsgByClass<mrpt::obs::gnss::Message_NMEA_GGA>();
 
     if (!gga.fields.fix_quality)
@@ -4476,7 +4571,15 @@ void StateEstimationSmoother::process_pending_gtsam_updates_locked()
     // synchronous mode, spinOnce(), the backend thread) must never see it.
     try
     {
-        solve_locked();
+        // Each solve may tell the velocity that the GNSS fixes on hold wait for:
+        size_t onHold = 0;
+        do
+        {
+            solve_locked();
+            onHold = state_.heldGnss.size();
+            fuse_held_gnss_locked();
+        } while (state_.heldGnss.size() < onHold);
+
         if (state_.solving_T_enu_to_map)
         {
             state_.last_solved_T_enu_to_map = state_.solving_T_enu_to_map;
@@ -6042,6 +6145,22 @@ void StateEstimationSmoother::buffer_raw_imu_locked(const mrpt::obs::CObservatio
     r.t   = t;
     r.acc = {imu.get(IMU_X_ACC), imu.get(IMU_Y_ACC), imu.get(IMU_Z_ACC)};
     r.gyr = {imu.get(IMU_WX), imu.get(IMU_WY), imu.get(IMU_WZ)};
+
+    // A gap that no link is integrated across, in an IMU whose readings are not always
+    // that far apart, while poses or odometry were being fused:
+    const double maxHold = params_.gnss_max_hold_after_imu_gap;
+    if (const size_t n = g.rawImu.size();
+        maxHold > 0 && !ip.gyro_only && n >= 2 && t - g.rawImu[n - 1].t > ip.max_reading_gap &&
+        g.rawImu[n - 1].t - g.rawImu[n - 2].t <= ip.max_reading_gap)
+    {
+        const double aliveSince  = g.rawImu[n - 1].t - maxHold;
+        const auto   isPoseAlive = [&](const frame_index_t kf)
+        { return key_stamp_seconds(state_.stamp2frame_index.inverse(kf)) > aliveSince; };
+        if (std::any_of(state_.pose_keyframes.begin(), state_.pose_keyframes.end(), isPoseAlive))
+        {
+            g.rawImuGapEnd = t;
+        }
+    }
     g.rawImu.push_back(r);
 
     if (accScale_ == 0)
@@ -7900,6 +8019,17 @@ bool StateEstimationSmoother::gnss_gate_locked(
         // must not be deemed more precise than its solved covariance says, or a
         // better source would be locked out.
         solvedVar = *gg.solvedEnuPosVar;
+    }
+    if (velocity_unknown_after_gap_locked())
+    {
+        // Nor more precise than after a gap that nothing bridged, or a vehicle that
+        // changed its speed meanwhile would lock out the fixes that can correct it:
+        const auto   kf  = newest_solved_keyframe_locked();
+        const double var = kf ? max_linear_variance_locked(T(*kf)).value_or(0.0) : 0.0;
+        for (auto& v : solvedVar)
+        {
+            v = std::max(v, var);
+        }
     }
     const auto r = fixEnu - predEnu;
 
