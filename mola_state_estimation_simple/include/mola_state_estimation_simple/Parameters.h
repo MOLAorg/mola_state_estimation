@@ -59,12 +59,7 @@ class Parameters
     double initial_twist_sigma_lin = 20.0;  // [m/s]
     double initial_twist_sigma_ang = 3.0;  // [rad/s]
 
-    /** Unmodeled accelerations [m/s², rad/s²]: they widen the uncertainty of
-     *  the predictions, and are the process noise of the velocity filter (see
-     *  velocity_filter_enabled). Together with sigma_relative_pose_linear, the
-     *  linear one sets how fast the filtered speed follows the vehicle when no
-     *  accelerometer is available: if too low, predictions lag behind. */
-    double sigma_random_walk_acceleration_linear  = 5.0;  // [m/s²]
+    double sigma_random_walk_acceleration_linear  = 1.0;  // [m/s²]
     double sigma_random_walk_acceleration_angular = 10.0;  // [rad/s²]
 
     double sigma_relative_pose_linear  = 1.0;  // [m]
