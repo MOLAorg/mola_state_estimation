@@ -2,6 +2,25 @@
 Changelog for package mola_state_estimation_smoother
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Merge pull request `#154 <https://github.com/MOLAorg/mola_state_estimation/issues/154>`_ from MOLAorg/fix/gnss-after-sensor-gap
+  Smoother: GNSS fixes wait for a known velocity after a gap in the IMU
+* Merge pull request `#151 <https://github.com/MOLAorg/mola_state_estimation/issues/151>`_ from MOLAorg/perf/newest-last-gtsam43
+  Smoother: keep the newest states at the root also with GTSAM 4.3
+* Merge branch 'pr151' into campaign/int
+* Merge pull request `#153 <https://github.com/MOLAorg/mola_state_estimation/issues/153>`_ from MOLAorg/feat/accelerometer-after-gaps-default
+  Smoother: bridge gaps in an odometry with the accelerometer by default
+* Merge pull request `#152 <https://github.com/MOLAorg/mola_state_estimation/issues/152>`_ from MOLAorg/feat/accelerometer-in-prediction
+  Smoother: option to bridge gaps in an odometry with the accelerometer
+* Merge pull request `#149 <https://github.com/MOLAorg/mola_state_estimation/issues/149>`_ from MOLAorg/fix/georef-prior-double-count
+  Smoother: no position prior from the GNSS azimuth baseline (overconfident geo-reference)
+* Merge pull request `#148 <https://github.com/MOLAorg/mola_state_estimation/issues/148>`_ from MOLAorg/feat/localization-enu-position-cov
+  Smoother: publish the vehicle position covariance in ENU (joint marginal)
+* Merge pull request `#146 <https://github.com/MOLAorg/mola_state_estimation/issues/146>`_ from MOLAorg/fix/respect-build-testing
+  Respect BUILD_TESTING in every package
+* Contributors: Jose Luis Blanco-Claraco
+
 3.6.0 (2026-12-11)
 ------------------
 * Smoother: predictions integrate the gyroscope up to imu_propagation_max_time (default 3 s) across gaps of the other inputs, and the prediction covariance covers the velocity over a gap in every input (`#138 <https://github.com/MOLAorg/mola_state_estimation/issues/138>`_, `#139 <https://github.com/MOLAorg/mola_state_estimation/issues/139>`_, `#142 <https://github.com/MOLAorg/mola_state_estimation/issues/142>`_)

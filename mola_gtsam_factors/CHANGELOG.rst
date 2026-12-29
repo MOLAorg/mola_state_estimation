@@ -2,6 +2,14 @@
 Changelog for package mola_gtsam_factors
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Merge pull request `#147 <https://github.com/MOLAorg/mola_state_estimation/issues/147>`_ from MOLAorg/fix/config-find-gtsam
+  mola_gtsam_factors: installed config finds GTSAM, linked publicly
+* Merge pull request `#146 <https://github.com/MOLAorg/mola_state_estimation/issues/146>`_ from MOLAorg/fix/respect-build-testing
+  Respect BUILD_TESTING in every package
+* Contributors: Jose Luis Blanco-Claraco
+
 3.6.0 (2026-12-11)
 ------------------
 * mrpt_gtsam_compat.h only aliases the mrpt::gtsam_wrappers conversions: requires MRPT >= 3.6.2 (`#144 <https://github.com/MOLAorg/mola_state_estimation/issues/144>`_)
