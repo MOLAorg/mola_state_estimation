@@ -907,8 +907,9 @@ class Parameters
      *  a few ms away from the first pose would set it: any disagreement between both,
      *  over that short time, is a large false velocity. So the fixes that arrive after
      *  such a gap are held, and fused once the velocity is known again, or after this
-     *  long [s] at most (never more than half the sliding window). Only with a source
-     *  of poses or odometry that was alive when the gap started. 0 disables it. */
+     *  long [s] of data time at most (never more than half the sliding window). Only
+     *  with a source of poses or odometry that was alive when the gap started.
+     *  0 disables it. */
     double gnss_max_hold_after_imu_gap = 2.0;  // [s]
 
     /** Lower bound [m] on the horizontal (East, North) standard deviation of a

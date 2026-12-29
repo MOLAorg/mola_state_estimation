@@ -1072,7 +1072,8 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     [[nodiscard]] bool must_hold_gnss_locked(const mrpt::Clock::time_point& fixStamp);
     /// Whether nothing observed the velocity yet after a gap in the IMU readings that
     /// started with a source of poses or odometry alive.
-    [[nodiscard]] bool velocity_unknown_after_gap_locked();
+    [[nodiscard]] bool                         velocity_unknown_after_gap_locked();
+    [[nodiscard]] std::optional<frame_index_t> newest_solved_keyframe_locked() const;
     /// Largest solved variance among the axes of a velocity V(k), or of the position of
     /// a pose T(k); empty if it cannot be computed.
     [[nodiscard]] std::optional<double> max_linear_variance_locked(uint64_t key) const;
