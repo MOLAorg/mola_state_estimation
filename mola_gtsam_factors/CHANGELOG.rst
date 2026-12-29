@@ -2,8 +2,8 @@
 Changelog for package mola_gtsam_factors
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+3.7.0 (2026-12-29)
+------------------
 * Merge pull request `#147 <https://github.com/MOLAorg/mola_state_estimation/issues/147>`_ from MOLAorg/fix/config-find-gtsam
   mola_gtsam_factors: installed config finds GTSAM, linked publicly
 * Merge pull request `#146 <https://github.com/MOLAorg/mola_state_estimation/issues/146>`_ from MOLAorg/fix/respect-build-testing

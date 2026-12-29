@@ -2,8 +2,8 @@
 Changelog for package mola_state_estimation_smoother
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+3.7.0 (2026-12-29)
+------------------
 * Merge pull request `#154 <https://github.com/MOLAorg/mola_state_estimation/issues/154>`_ from MOLAorg/fix/gnss-after-sensor-gap
   Smoother: GNSS fixes wait for a known velocity after a gap in the IMU
 * Merge pull request `#151 <https://github.com/MOLAorg/mola_state_estimation/issues/151>`_ from MOLAorg/perf/newest-last-gtsam43

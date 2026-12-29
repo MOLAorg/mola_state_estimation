@@ -2,8 +2,8 @@
 Changelog for package mola_georeferencing
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+3.7.0 (2026-12-29)
+------------------
 * Merge pull request `#146 <https://github.com/MOLAorg/mola_state_estimation/issues/146>`_ from MOLAorg/fix/respect-build-testing
   Respect BUILD_TESTING in every package
 * Contributors: Jose Luis Blanco-Claraco
