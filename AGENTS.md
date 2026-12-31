@@ -295,7 +295,7 @@ Other behavior:
   history keeps the largest of both and `sliding_window_length`, plus 1 s.
 - Accelerometer propagation (`accelerometer_propagation`, default on, env
   `MOLA_NAVSTATE_ACC_PROPAGATION`): later than `accelerometer_propagation_min_time`
-  (0.75 s, env `..._MIN_TIME`; 0 = always) after a source's last raw pose, the
+  (0, i.e. always, by default; env `..._MIN_TIME`) after a source's last raw pose, the
   translation of a frame-local prediction integrates the specific force since that pose
   (`imu_translation_for_prediction()`, `GyroHistory::increment_between()`), from the
   solved velocity and attitude of its keyframe (`motion_for_prediction_locked()`;
