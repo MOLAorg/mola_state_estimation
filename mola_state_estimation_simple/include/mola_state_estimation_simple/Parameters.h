@@ -121,8 +121,22 @@ class Parameters
     double imu_propagation_sigma_acc = 0.5;
     /// Random walk of the estimated acceleration bias [m/s²/sqrt(s)].
     double imu_propagation_sigma_bias = 0.1;
+    /// Noise of the motion between two consecutive poses, for the velocity that
+    /// the propagation starts from, and floor of the position uncertainty of a
+    /// propagated pose [m]. It does not change the constant-twist model. If it is
+    /// much larger than the actual error of the poses, the velocity is corrected
+    /// too slowly and mostly integrates the errors of the accelerometer.
+    /// 0: that of sigma_relative_pose_linear.
+    double imu_propagation_sigma_position = 0;
     /// Multiplier taking the accelerometer readings to m/s² (>= 0). 0: automatic.
     double imu_accel_scale = 0;
+
+    /// The value in use of imu_propagation_sigma_position [m].
+    [[nodiscard]] double sigma_position_for_imu_propagation() const
+    {
+        return imu_propagation_sigma_position > 0 ? imu_propagation_sigma_position
+                                                  : sigma_relative_pose_linear;
+    }
     /** @} */
 
     /// regex for IMU sensor labels (ROS topics) to accept as IMU readings.
