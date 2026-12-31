@@ -114,7 +114,7 @@ mrpt::obs::CObservationIMU imu_at(const Motion& m, double t)
 }
 
 /// minTime: accelerometer_propagation_min_time, or its default if not given.
-std::string make_config(bool enabled, bool async, std::optional<double> minTime)
+std::string make_config(bool enabled, bool async, std::optional<double> minTime = std::nullopt)
 {
     return std::string(R"###(
 params:
@@ -153,11 +153,11 @@ struct Options
 };
 
 /// The position error [m] of each prediction, by its number of periods, with the
-/// accelerometer (if enabled) acting at once after each pose.
+/// accelerometer (if enabled) acting at once after each pose, which is the default.
 std::map<int, double> prediction_errors(const Motion& m, bool enabled, const Options& o = {})
 {
     mola::state_estimation_smoother::StateEstimationSmoother est;
-    est.initialize(mrpt::containers::yaml::FromText(make_config(enabled, o.async, 0.0)));
+    est.initialize(mrpt::containers::yaml::FromText(make_config(enabled, o.async)));
 
     std::map<int, double> errors;
     int                   nextImu = 0;
@@ -235,13 +235,13 @@ void test_fallback(
 }
 
 /// Poses that stop while the IMU goes on: the position predicted `dt` [s] after
-/// the last one, with the default accelerometer_propagation_min_time.
-mrpt::math::TPoint3D predict_in_gap(bool enabled, bool async, double dt)
+/// the last one.
+mrpt::math::TPoint3D predict_in_gap(bool enabled, bool async, double minTime, double dt)
 {
     const auto m = constant_acceleration();
 
     mola::state_estimation_smoother::StateEstimationSmoother est;
-    est.initialize(mrpt::containers::yaml::FromText(make_config(enabled, async, std::nullopt)));
+    est.initialize(mrpt::containers::yaml::FromText(make_config(enabled, async, minTime)));
 
     const int imuPerPose = static_cast<int>(std::lround(T_POSE / T_IMU));
     for (int i = 0; i * T_IMU <= SETTLING + dt + 1e-9; i++)
@@ -285,18 +285,16 @@ mrpt::math::TPoint3D predict_in_gap(bool enabled, bool async, double dt)
 
 void test_min_time(bool async)
 {
-    const double minTime =
-        mola::state_estimation_smoother::Parameters().accelerometer_propagation_min_time;
-    ASSERT_GT_(minTime, 0.5);
+    constexpr double MIN_TIME = 0.75;
 
     // An error [m] that only a prediction that follows the acceleration is under:
     constexpr double FOLLOWS = 0.02;
 
-    for (const double dt : {minTime - 0.01, minTime + 0.01})
+    for (const double dt : {MIN_TIME - 0.01, MIN_TIME + 0.01})
     {
         const auto   real         = pose_at(constant_acceleration(), SETTLING + dt).translation();
-        const auto   with         = predict_in_gap(true, async, dt);
-        const auto   without      = predict_in_gap(false, async, dt);
+        const auto   with         = predict_in_gap(true, async, MIN_TIME, dt);
+        const auto   without      = predict_in_gap(false, async, MIN_TIME, dt);
         const double errorWith    = (with - real).norm();
         const double errorWithout = (without - real).norm();
         if (VERBOSE)
@@ -306,7 +304,7 @@ void test_min_time(bool async)
                       << " m, without " << errorWithout << " m\n";
         }
         ASSERT_GT_(errorWithout, FOLLOWS);
-        if (dt < minTime)
+        if (dt < MIN_TIME)
         {
             ASSERT_GT_(errorWith, FOLLOWS);
             if (!async)

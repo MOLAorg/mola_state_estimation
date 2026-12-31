@@ -446,8 +446,8 @@ class Parameters
      * max_time_to_use_velocity_model; the larger of both applies. */
     double imu_propagation_max_time = 3.0;
 
-    /** If true, a prediction in an odometry source's own frame more than
-     * accelerometer_propagation_min_time after the source's last pose integrates
+    /** If true, a prediction in an odometry source's own frame, more than
+     * accelerometer_propagation_min_time after the source's last pose, integrates
      * the accelerometer for its translation, from the velocity of the keyframe of
      * that pose, with gravity through the attitude of the keyframe and
      * T_enu_to_map, instead of holding the (filtered) velocity constant. The
@@ -459,12 +459,13 @@ class Parameters
 
     /** Least time [s] since the last pose of the odometry source for
      * accelerometer_propagation to act: up to it, the prediction is the one
-     * without that option. 0: always acts. The default is as long as the usual
-     * max_time_to_use_velocity_model, up to which a constant velocity is trusted
-     * alone: several times the period of a LiDAR, so only a gap in its poses gets
-     * there (a source slower than that gets it in every prediction), and well
-     * under the gaps that a constant velocity does not bridge. */
-    double accelerometer_propagation_min_time = 0.75;
+     * without that option. 0 (default): always acts, also between consecutive
+     * poses. A front end returns its prediction wherever the environment does not
+     * hold the pose, e.g. on open and flat ground: with a constant velocity, that
+     * tells the smoother that the speed did not change, against the
+     * accelerometer, whose readings then go to its bias. As long as
+     * max_time_to_use_velocity_model (0.75 s), only a gap in the poses gets there. */
+    double accelerometer_propagation_min_time = 0;
 
     /** If true, the covariance of a prediction in an odometry source's own
      * frame (the motion prior a front end such as a LiDAR odometry receives)
