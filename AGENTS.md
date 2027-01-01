@@ -53,6 +53,8 @@ Constant-velocity kinematic estimator with velocity extrapolation.
 - `imu_propagation` (default false): accelerometer units from `imu_accel_scale`
   (0 = automatic: units of g if the mean norm of the valid readings over their
   first 0.5 s is below 3; kept across resets, like `imu_history`).
+  `imu_propagation_sigma_position` (0 = `sigma_relative_pose_linear`) replaces that
+  noise only in the inertial velocity and in the floor of propagated predictions.
 - `fuse_pose_deferred()`: the reading is fused by the next call that reads or
   changes the estimate (`apply_deferred_pose()` at the top of every public
   method except `fuse_imu()`), which waits for the covariance outside

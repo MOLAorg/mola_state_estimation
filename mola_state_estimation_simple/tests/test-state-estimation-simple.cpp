@@ -2044,6 +2044,46 @@ params:
     std::cout << "OK\n";
 }
 
+// imu_propagation_sigma_position acts as sigma_relative_pose_linear would in the
+// inertial predictions, and does not change those of the constant-twist model.
+void test_imu_propagation_sigma_position()
+{
+    std::cout << "[Test] IMU propagation, noise of the motion between poses... ";
+
+    struct Prediction
+    {
+        mrpt::math::TPoint3D position;
+        double               sigmaX = 0;
+    };
+    const auto predict = [](double sigmaRelative, double sigmaPropagation, bool withAcc)
+    {
+        mola::state_estimation_simple::StateEstimationSimple est;
+        est.initialize(mrpt::containers::yaml::FromText(
+            "params:\n"
+            "    max_time_to_use_velocity_model: 0.75\n"
+            "    sigma_relative_pose_angular: 0.01\n"
+            "    imu_propagation: true\n"
+            "    sigma_relative_pose_linear: " +
+            std::to_string(sigmaRelative) +
+            "\n    imu_propagation_sigma_position: " + std::to_string(sigmaPropagation) + "\n"));
+        prop_feed(est, PROP_T_LAST + 0.5, withAcc);
+        const auto s = est.estimated_navstate(mrpt::Clock::fromDouble(PROP_T_LAST + 0.1), "map");
+        ASSERT_(s.has_value());
+        const auto cov = s->pose.cov_inv.inverse_LLt();
+        return Prediction{s->pose.mean.translation(), std::sqrt(cov(0, 0))};
+    };
+    const auto same = [](const Prediction& a, const Prediction& b)
+    { return (a.position - b.position).norm() < 1e-9 && std::abs(a.sigmaX - b.sigmaX) < 1e-9; };
+
+    // With the accelerometer, it takes the place of the other one:
+    ASSERT_(same(predict(0.5, 0.01, true), predict(0.01, 0, true)));
+    ASSERT_(!same(predict(0.5, 0.01, true), predict(0.5, 0, true)));
+    // Without it, nothing changes:
+    ASSERT_(same(predict(0.5, 0.01, false), predict(0.5, 0, false)));
+
+    std::cout << "OK\n";
+}
+
 // A 3D-odometry update moves the pose anchor to its own time, while the IMU
 // velocity still refers to the last LiDAR pose: propagation must not be used
 // from that anchor (it falls back to the constant-twist model), and must be
@@ -2338,6 +2378,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
         test_imu_propagation_accel_units_delivery_order();
         test_imu_propagation_twist_at_last_pose();
         test_imu_propagation_accel_bias();
+        test_imu_propagation_sigma_position();
         test_imu_propagation_after_3d_odometry();
 #if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_FUSE_POSE_DEFERRED)
         test_fuse_pose_deferred();

@@ -872,7 +872,7 @@ void StateEstimationSimple::update_imu_velocity(
 
     // The pose difference measures the average velocity over the interval:
     const auto   z     = (newPose.translation() - prevPose.translation()) * (1.0 / dt);
-    const double var_z = mrpt::square(params.sigma_relative_pose_linear / dt);
+    const double var_z = mrpt::square(params.sigma_position_for_imu_propagation() / dt);
 
     // From the state at prevTime, the IMU predicts both that average and the
     // velocity at newTime. Correcting the prediction by the measured error of
@@ -1603,9 +1603,12 @@ std::optional<NavState> StateEstimationSimple::estimated_navstate(
 
     // sigma_rel is a position-domain quantity (meters): add it directly as
     // position variance, independent of the fuse_pose/query dt ratio.
-    cov(0, 0) += mrpt::square(params.sigma_relative_pose_linear);
-    cov(1, 1) += mrpt::square(params.sigma_relative_pose_linear);
-    cov(2, 2) += mrpt::square(params.sigma_relative_pose_linear);
+    const double floorXYZ = mrpt::square(
+        propagated ? params.sigma_position_for_imu_propagation()
+                   : params.sigma_relative_pose_linear);
+    cov(0, 0) += floorXYZ;
+    cov(1, 1) += floorXYZ;
+    cov(2, 2) += floorXYZ;
     cov(3, 3) += mrpt::square(params.sigma_relative_pose_angular);
     cov(4, 4) += mrpt::square(params.sigma_relative_pose_angular);
     cov(5, 5) += mrpt::square(params.sigma_relative_pose_angular);

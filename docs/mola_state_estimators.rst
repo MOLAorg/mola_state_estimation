@@ -671,6 +671,12 @@ the full list is in :ref:`Parameters <doxid-classmola_1_1state__estimation__simp
      - false
      - Propagate the pose between updates by integrating the IMU (gyro + accelerometer) instead
        of a constant twist.
+   * - ``imu_propagation_sigma_position``
+     - 0
+     - Noise of the motion between two poses [m], for the velocity that ``imu_propagation`` starts
+       from, and floor of the position uncertainty of its predictions. If it is much larger than the
+       actual error of the poses, the velocity mostly integrates the errors of the accelerometer. 0:
+       that of ``sigma_relative_pose_linear``.
    * - ``imu_accel_scale``
      - 0
      - Multiplier taking the accelerometer readings to m/s². 0: automatic (units of g if the mean
