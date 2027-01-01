@@ -246,6 +246,56 @@ void test_reset_motion_while_accelerating()
     ASSERT_GT_(std::abs(full.back() - full.front()), 2.0);
 }
 
+// The vehicle lay on its side before a reset, and is level after it: the older
+// readings, still in the buffer, must not level {map} once the new ones arrive.
+void test_readings_before_a_reset()
+{
+    mola::state_estimation_smoother::StateEstimationSmoother nav;
+
+    bool restarted = false;
+    nav.logRegisterCallback(
+        [&restarted](std::string_view msg, auto&&...)
+        { restarted |= std::string(msg).find("starting the graph again") != std::string::npos; });
+    nav.initialize(mrpt::containers::yaml::FromText(params(true)));
+    const auto cov = mrpt::math::CMatrixDouble66(mrpt::math::CMatrixDouble66::Identity() * 1e-6);
+
+    const auto fuseImu = [&nav](double t, double accY, double accZ)
+    {
+        mrpt::obs::CObservationIMU imu;
+        imu.timestamp   = mrpt::Clock::fromDouble(t);
+        imu.sensorLabel = "imu";
+        imu.set(mrpt::obs::IMU_X_ACC, 0.0);
+        imu.set(mrpt::obs::IMU_Y_ACC, accY);
+        imu.set(mrpt::obs::IMU_Z_ACC, accZ);
+        imu.set(mrpt::obs::IMU_WX, 0.0);
+        imu.set(mrpt::obs::IMU_WY, 0.0);
+        imu.set(mrpt::obs::IMU_WZ, 0.0);
+        nav.fuse_imu(imu);
+    };
+
+    for (int k = 0; k < 50; k++)
+    {
+        fuseImu(1.0 + 0.01 * k, 9.81, 0);
+    }
+    nav.reset();
+    for (int k = 0; k < 100; k++)
+    {
+        const double t = 2.7 + 0.01 * k;
+        if (k >= 5)
+        {
+            fuseImu(t, 0, 9.81);
+        }
+        if (k % 10 == 0)
+        {
+            const auto stamp = mrpt::Clock::fromDouble(t);
+            nav.fuse_pose(
+                stamp, mrpt::poses::CPose3DPDFGaussian(mrpt::poses::CPose3D(), cov), "odom");
+            (void)nav.estimated_navstate(stamp, "map");
+        }
+    }
+    ASSERT_(!restarted);
+}
+
 void test_level() { check(0, 0, 0); }
 void test_tilted() { check(40, 0, 30); }
 void test_nearly_upside_down() { check(0, 0, 150); }
@@ -275,6 +325,7 @@ int main(int argc, char** argv)
         {"on_its_side_late_imu", &test_on_its_side_late_imu},
         {"nearly_upside_down_wheel_odometry", &test_nearly_upside_down_wheel_odometry},
         {"reset_motion_while_accelerating", &test_reset_motion_while_accelerating},
+        {"readings_before_a_reset", &test_readings_before_a_reset},
     };
 
     bool anyFail = false;
