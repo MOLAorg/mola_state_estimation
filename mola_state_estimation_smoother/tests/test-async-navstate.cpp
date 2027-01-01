@@ -26,6 +26,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -42,7 +43,7 @@ constexpr size_t NUM_POSES  = 60;
 const double     EXPECTED_X = VELOCITY_X * POSE_DT * static_cast<double>(NUM_POSES - 1);
 const char*      ODOM_FRAME = "odom";
 
-std::string params_yaml(bool async)
+std::string params_yaml(bool async, bool twistFromPoses = false)
 {
     return
         R"###(
@@ -61,7 +62,8 @@ params:
     sigma_integrator_orientation: 0.10
     estimate_geo_reference: false
     async_backend: )###" +
-        (async ? "true"s : "false"s) + "\n";
+        (async ? "true"s : "false"s) + "\n" +
+        "    predict_twist_from_poses: " + (twistFromPoses ? "true"s : "false"s) + "\n";
 }
 
 mrpt::poses::CPose3DPDFGaussian pose_at(size_t i)
@@ -153,6 +155,54 @@ void test_equivalence()
     // ...and matches the synchronous estimator on the same input.
     ASSERT_LT_(std::abs(asyncMapX - syncX), 0.05);
 }
+
+#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_FUSE_POSE_DEFERRED)
+// With predict_twist_from_poses, while the backend is late the prediction in the
+// frame of a source starts from the newest pose of that source, not from the last
+// one the backend solved with.
+void test_late_backend()
+{
+    constexpr double JUMP = 0.5;  // [m]
+
+    mola::state_estimation_smoother::StateEstimationSmoother est;
+    est.initialize(mrpt::containers::yaml::FromText(params_yaml(true, true)));
+
+    const auto stamp_of = [](size_t i)
+    { return mrpt::Clock::fromDouble(POSE_DT * static_cast<double>(i)); };
+
+    for (size_t i = 0; i < NUM_POSES; i++)
+    {
+        est.fuse_pose(stamp_of(i), pose_at(i), ODOM_FRAME);
+    }
+    // Wait for the backend to solve with all of them:
+    for (int iter = 0; iter < 800; iter++)
+    {
+        const auto nav = est.estimated_navstate(stamp_of(NUM_POSES - 1), "map");
+        if (nav.has_value() && std::abs(nav->pose.mean.x() - EXPECTED_X) < 0.05)
+        {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    // The vehicle jumps sideways, and the backend cannot use this pose yet, since
+    // it waits for its covariance:
+    std::promise<mrpt::math::CMatrixDouble66> covariance;
+    const auto moved = pose_at(NUM_POSES).mean + mrpt::poses::CPose3D(0, JUMP, 0, 0, 0, 0);
+    est.fuse_pose_deferred(stamp_of(NUM_POSES), moved, covariance.get_future().share(), ODOM_FRAME);
+
+    const auto nav = est.estimated_navstate(stamp_of(NUM_POSES + 1), ODOM_FRAME);
+
+    // Let the backend go on before any check that may throw:
+    covariance.set_value(pose_at(0).cov);
+
+    ASSERT_(nav.has_value());
+    const auto expected = moved + mrpt::poses::CPose3D(VELOCITY_X * POSE_DT, 0, 0, 0, 0, 0);
+    std::cout << "late backend, predicted: " << nav->pose.mean << " expected: " << expected << "\n";
+    ASSERT_LT_(std::abs(nav->pose.mean.yaw() - expected.yaw()), 0.02);
+    ASSERT_LT_((nav->pose.mean.translation() - expected.translation()).norm(), 0.5 * JUMP);
+}
+#endif
 
 // Hammer fuse_*() from several threads while querying, to shake out deadlocks
 // and data races in the async ingest path.
@@ -262,6 +312,9 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     try
     {
         test_equivalence();
+#if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_FUSE_POSE_DEFERRED)
+        test_late_backend();
+#endif
         test_concurrency();
         test_reset_during_async();
         std::cout << "✅ SUCCESS\n";

@@ -24,6 +24,7 @@
 #include <mola_state_estimation_smoother/Parameters.h>
 #include <mrpt/core/Clock.h>
 
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -64,6 +65,14 @@ class FastPredictor
     /// touching the smoother's stateMutex_.
     void note_observation_stamp(const mrpt::Clock::time_point& obsStamp);
 
+    /// Records the newest pose given by an odometry source, in its own frame,
+    /// before the backend solves with it. Without a gyroscope, predictions in
+    /// that frame start from it: if the backend is late, its last pose is one or
+    /// more scans old, and a constant twist over them misses the turns.
+    void note_raw_pose(
+        const std::string& frame_id, const mrpt::Clock::time_point& stamp,
+        const mrpt::poses::CPose3D& pose, const Parameters& params);
+
     /// Real-time "now" stamp: the latest observation stamp advanced by the
     /// wallclock elapsed since it was received. nullopt if none seen yet.
     [[nodiscard]] std::optional<mrpt::Clock::time_point> get_current_extrapolated_stamp() const;
@@ -89,6 +98,16 @@ class FastPredictor
     mutable std::mutex                 mtx_;
     std::shared_ptr<const Snapshot>    snapshot_;
     std::shared_ptr<const GyroHistory> gyro_;
+
+    struct StampedPose
+    {
+        mrpt::Clock::time_point stamp;
+        mrpt::poses::CPose3D    pose;
+        /// See update_twist_from_poses()
+        std::optional<mrpt::math::TTwist3D> twist;
+    };
+    /// See note_raw_pose(). By frame name.
+    std::map<std::string, StampedPose> newestRawPose_;
 
     std::optional<mrpt::Clock::time_point> lastObsStamp_;
     mrpt::Clock::time_point                lastObsWallclock_;

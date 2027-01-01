@@ -475,6 +475,16 @@ class Parameters
      * motion is predicted. */
     bool predict_covariance_from_residuals = true;
 
+    /** Only for predictions that no gyroscope covers, in an odometry source's own
+     * frame. If true, their constant twist may also be that of the last poses of
+     * the source, if it has been closer to the next one than that of the newest
+     * keyframe, which follows late an acceleration or a turn; with async_backend,
+     * they start from the newest pose, also if the backend has not solved with it
+     * yet; and their uncertainty grows over gaps in the poses.
+     * For vehicles that move smoothly, such as cars. With a shaking sensor, e.g.
+     * hand-held, a wrong pose would be taken as its velocity. */
+    bool predict_twist_from_poses = false;
+
     /** [s] Time constant of the running mean of those prediction errors. */
     double predict_residual_time_const = 10.0;
     /** Per-link sigma of the trapezoidal position integration. Loose, so that

@@ -495,6 +495,8 @@ class StateEstimationSmoother : public mola::NavStateFilter,
         {
             mrpt::Clock::time_point         stamp;
             mrpt::poses::CPose3DPDFGaussian pose;  //!< in {odom_i}
+            /// Velocity from its consecutive poses, for predictions without a gyroscope.
+            std::optional<mrpt::math::TTwist3D> twist;
         };
         std::map<odometry_frameid_t, RawSourcePose> last_raw_pose_by_source;
 
@@ -508,10 +510,17 @@ class StateEstimationSmoother : public mola::NavStateFilter,
         /// error per unit time squared, in twist order (vx vy vz wx wy wz).
         struct PredictionResiduals
         {
-            std::array<double, 6> varRate{};
-            size_t                count = 0;
-            /// The first errors, whose per-axis median seeds varRate.
-            std::vector<std::array<double, 6>> warmup;
+            struct Errors
+            {
+                std::array<double, 6> varRate{};
+                /// The first errors, whose per-axis median seeds varRate.
+                std::vector<std::array<double, 6>> warmup;
+            };
+            Errors graphTwist;  //!< With the twist of the newest keyframe
+            Errors posesTwist;  //!< With RawSourcePose::twist
+            size_t count = 0;
+            /// Running mean of the time between poses [s]
+            double meanDt = 0;
         };
         std::map<odometry_frameid_t, PredictionResiduals> prediction_residuals;
 
@@ -1204,6 +1213,12 @@ class StateEstimationSmoother : public mola::NavStateFilter,
 
     /// Gets the latest state of a pose wrt the reference frame ("map")
     [[nodiscard]] NavState get_latest_state_and_covariance(const frame_index_t idx) const;
+
+    /// Sets the last raw pose of an odometry source, in its own frame, and
+    /// updates the velocity of the source from its consecutive poses.
+    void set_last_raw_pose_locked(
+        odometry_frameid_t src, const mrpt::Clock::time_point& t,
+        const mrpt::poses::CPose3DPDFGaussian& pose);
 
     /// Updates the low-pass-filtered predict twist with the newest keyframe's
     /// optimized twist (dt-aware exponential moving average). No-op unless

@@ -85,6 +85,34 @@ inline mrpt::poses::CPose3D body_twist_delta(
     }
 }
 
+/** Velocity of an odometry source from its own consecutive poses: updates `twist`
+ *  (empty: unknown yet) with the constant twist between two of them, low-pass
+ *  filtered as that of the newest keyframe. */
+inline void update_twist_from_poses(
+    const Parameters& params, const mrpt::Clock::time_point& prevStamp,
+    const mrpt::poses::CPose3D& prevPose, const mrpt::Clock::time_point& stamp,
+    const mrpt::poses::CPose3D& pose, std::optional<mrpt::math::TTwist3D>& twist)
+{
+    const double dt = mrpt::system::timeDifference(prevStamp, stamp);
+    if (dt <= 1e-3 || dt > params.max_time_to_use_velocity_model)
+    {
+        twist.reset();
+        return;
+    }
+    const auto   v   = mrpt::poses::Lie::SE<3>::log(pose - prevPose);
+    const double tau = std::max(1e-3, params.predict_twist_filter_time_const);
+    const double alpha =
+        (twist && params.predict_twist_filter_enabled) ? 1.0 - std::exp(-dt / tau) : 1.0;
+    if (!twist)
+    {
+        twist.emplace();
+    }
+    for (int i = 0; i < 6; i++)
+    {
+        (*twist)[i] += alpha * (v[i] / dt - (*twist)[i]);
+    }
+}
+
 /** Covariance-aware short-term pose extrapolation: returns the pose PDF of
  *  `anchorPose` (+) Exp(twist*dt) with first-order uncertainty propagation.
  *
@@ -254,6 +282,34 @@ inline mrpt::math::CMatrixDouble66 twist_cov_from_residuals(const std::array<dou
         cov(i, i) = varRate[static_cast<size_t>(i)];
     }
     return cov;
+}
+
+/** The running prediction errors of a source (see twist_cov_from_residuals()),
+ *  for a prediction that no gyroscope covers, `dt` seconds ahead: under an
+ *  acceleration, the error of a constant twist grows with the time, e.g. after
+ *  missing scans. `meanDt` is the time between poses of those errors (0: unknown,
+ *  nothing changes). */
+inline std::array<double, 6> var_rate_over_gap(
+    std::array<double, 6> varRate, const double dt, const double meanDt)
+{
+    if (meanDt > 0 && dt > meanDt)
+    {
+        for (auto& v : varRate)
+        {
+            v *= mrpt::square(dt / meanDt);
+        }
+    }
+    return varRate;
+}
+
+/** See UnaidedPrediction. The two first arguments are the running prediction
+ *  errors with the twist of the newest keyframe and with that of the poses. */
+inline UnaidedPrediction unaided_prediction(
+    const std::array<double, 6>& graphTwistVar, const std::array<double, 6>& posesTwistVar,
+    const double meanDt, const Parameters& params)
+{
+    return params.predict_twist_from_poses ? UnaidedPrediction(graphTwistVar, posesTwistVar, meanDt)
+                                           : UnaidedPrediction(graphTwistVar);
 }
 
 /** Twist covariance of a frame-local prediction from the source's prediction
