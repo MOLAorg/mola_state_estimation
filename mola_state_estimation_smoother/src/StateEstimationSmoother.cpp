@@ -2046,7 +2046,7 @@ void StateEstimationSmoother::fuse_imu_locked(const mrpt::obs::CObservationIMU& 
     // consume the decimation interval (skipping the next, useful one) and add a
     // factor-less keyframe.
     const bool hasAttitude =
-        rawImu.has(mrpt::obs::IMU_ORI_QUAT_W) && params_.imu_attitude_sigma_deg > 0;
+        rawImu.has(mrpt::obs::IMU_ORI_QUAT_W) && params_.imu_attitude_sigma_in_use() > 0;
     const bool hasGravity =
         rawImu.has(mrpt::obs::IMU_X_ACC) && params_.imu_normalized_gravity_alignment_sigma > 0;
     const auto hasAngularVelocity = [this](const mrpt::obs::CObservationIMU& o)
@@ -2077,7 +2077,8 @@ void StateEstimationSmoother::fuse_imu_locked(const mrpt::obs::CObservationIMU& 
     const bool fuseAngularVelocity = hasAngularVelocity(imu);
 
     // Absolute attitude readings, at most one per imu_attitude_min_sample_period:
-    bool fuseAttitude = imu.has(mrpt::obs::IMU_ORI_QUAT_W) && params_.imu_attitude_sigma_deg > 0;
+    bool fuseAttitude =
+        imu.has(mrpt::obs::IMU_ORI_QUAT_W) && params_.imu_attitude_sigma_in_use() > 0;
     if (fuseAttitude && params_.imu_attitude_min_sample_period > 0)
     {
         const auto it = state_.last_imu_attitude_stamp.find(imu.sensorLabel);
@@ -2209,7 +2210,7 @@ void StateEstimationSmoother::fuse_imu_locked(const mrpt::obs::CObservationIMU& 
 
             // Create noise model for rotation (3 DOF: roll, pitch, yaw)
             auto rotationNoise = gtsam::noiseModel::Isotropic::Sigma(
-                3, mrpt::DEG2RAD(params_.imu_attitude_sigma_deg));
+                3, mrpt::DEG2RAD(params_.imu_attitude_sigma_in_use()));
 
             state_.last_imu_attitude_stamp[imu.sensorLabel] = imu.timestamp;
 

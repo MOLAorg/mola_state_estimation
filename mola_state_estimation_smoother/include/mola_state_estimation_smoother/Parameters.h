@@ -557,8 +557,25 @@ class Parameters
     /** When an IMU provides global attitude measurements (azimuth and gravity aligned), this is the
      * uncertainty or noise sigma [degrees]. Set to 0 to ignore IMU attitude readings, e.g. for
      * drivers that publish a constant placeholder orientation instead of flagging it as missing.
+     * Negative (default): automatic, see imu_attitude_sigma_in_use().
      */
-    double imu_attitude_sigma_deg = 2.0;
+    double imu_attitude_sigma_deg = -1.0;
+
+    /** The sigma [degrees] for IMU attitude readings, 0 to ignore them: imu_attitude_sigma_deg, or,
+     * if that is negative, 2 deg when there is a geo-reference, estimated or fixed, which needs an
+     * azimuth, and 0 otherwise: the attitude then comes from the odometry, the gyroscope and the
+     * accelerometer. */
+    [[nodiscard]] double imu_attitude_sigma_in_use() const
+    {
+        if (imu_attitude_sigma_deg >= 0)
+        {
+            return imu_attitude_sigma_deg;
+        }
+        constexpr double SIGMA_WITH_GEO_REFERENCE = 2.0;  // [deg]
+        return (estimate_geo_reference || fixed_geo_reference.has_value())
+                   ? SIGMA_WITH_GEO_REFERENCE
+                   : 0.0;
+    }
 
     /** When an IMU provides global attitude measurements (azimuth and gravity aligned), this must
      * define the angle (in degrees) to add to IMU yaw orientation to obtain azimuth so 0 deg is

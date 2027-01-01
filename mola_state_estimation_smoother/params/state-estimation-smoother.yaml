@@ -323,8 +323,9 @@ params:
 
   # When an IMU provides global attitude measurements (azimuth and gravity aligned), this is the
   # uncertainty or noise sigma [degrees]. 0 ignores IMU attitude (e.g. drivers publishing a
-  # constant placeholder orientation).
-  imu_attitude_sigma_deg: "${MOLA_IMU_ATTITUDE_SIGMA|2.0}"
+  # constant placeholder orientation). Negative: 2 degrees if there is a geo-reference
+  # (estimated or fixed), which needs an azimuth, and ignored otherwise.
+  imu_attitude_sigma_deg: "${MOLA_IMU_ATTITUDE_SIGMA|-1}"
 
   # When an IMU provides global attitude measurements (azimuth and gravity aligned), this must
   # define the angle (in degrees) to add to IMU yaw orientation to obtain azimuth so 0 deg is

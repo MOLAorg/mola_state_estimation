@@ -456,6 +456,8 @@ Large `MeasuredGravityFactor` residuals for a whole run: one known cause is an
 IMU driver publishing a constant placeholder orientation (with covariance >= 0)
 that fights the accelerometer. `fuse_imu()` warns when attitude and
 accelerometer disagree by > 30 deg; `imu_attitude_sigma_deg: 0` ignores attitude.
+By default (-1, `Parameters::imu_attitude_sigma_in_use()`), it is only fused with a
+geo-reference, estimated or fixed, at 2 deg.
 
 ### Shipped YAML defaults that differ from the C++ `Parameters` defaults
 
