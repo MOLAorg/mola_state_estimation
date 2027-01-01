@@ -96,6 +96,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -2040,6 +2041,10 @@ void StateEstimationSmoother::fuse_imu_locked(const mrpt::obs::CObservationIMU& 
     if (params_.imu_preintegration.enabled)
     {
         buffer_raw_imu_locked(rawImu);
+        if (level_enu_to_map_late_locked())
+        {
+            buffer_raw_imu_locked(rawImu);  // the former went with the old graph
+        }
     }
 
     // Ignore an IMU reading with no usable content up front, before touching the
@@ -5722,6 +5727,78 @@ std::set<std::pair<mrpt::Clock::time_point, mrpt::Clock::time_point>>
     return links;
 }
 
+namespace
+{
+/// The shortest rotation taking `up` to +z, and its angle [rad]: about a
+/// horizontal axis, so it leaves the azimuth as it was.
+std::pair<gtsam::Rot3, double> leveling_rotation(const gtsam::Vector3& up)
+{
+    const gtsam::Vector3 z(0, 0, 1);
+    const gtsam::Vector3 axis  = up.normalized().cross(z);
+    const double         s     = axis.norm();
+    const double         angle = std::atan2(s, up.normalized().dot(z));
+    if (s > 1e-9)
+    {
+        return {gtsam::Rot3::AxisAngle(gtsam::Point3(axis / s), angle), angle};
+    }
+    return {angle > 1.0 ? gtsam::Rot3::Rx(M_PI) : gtsam::Rot3(), angle};
+}
+}  // namespace
+
+bool StateEstimationSmoother::level_enu_to_map_late_locked()
+{
+    const auto& ip = params_.imu_preintegration;
+    auto&       g  = *state_.gtsam;
+    if (ip.gyro_only || params_.fixed_geo_reference.has_value() || g.enuLevelDone ||
+        !g.enuLevelRef || mapDefinedBeforeReset_ || g.newValues.exists(symbol_T_enu_to_map) ||
+        state_.last_estimated_states.empty())
+    {
+        return false;
+    }
+
+    // Average the readings of a short time, so that a single shake does not decide:
+    constexpr double MIN_TIME = 0.1;  // [s]
+    if (recentAccel_.empty() || recentAccel_.back().first - recentAccel_.front().first < MIN_TIME)
+    {
+        return false;
+    }
+    gtsam::Vector3 sum = gtsam::Vector3::Zero();
+    for (const auto& [t, acc] : recentAccel_)
+    {
+        sum += gtsam::Vector3(acc.x, acc.y, acc.z);
+    }
+    if (sum.norm() < 1e-6)
+    {
+        return false;
+    }
+    const auto R_map_vehicle =
+        mrpt::gtsam_wrappers::toPose3(state_.last_estimated_states.rbegin()->second.pose)
+            .rotation();
+    const auto [R_enu_map, angle] = leveling_rotation(R_map_vehicle * sum);
+
+    // The solver itself corrects a small tilt. The vehicle may be moving, so its
+    // own acceleration, seen as a tilt, must not start the graph again:
+    constexpr double MIN_TILT = mrpt::DEG2RAD(30.0);
+    if (angle < MIN_TILT)
+    {
+        g.enuLevelDone = true;
+        MRPT_LOG_INFO_FMT(
+            "[imu_preintegration] The IMU started after the first pose: {map} assumed level (the "
+            "accelerometer gives %.1f deg)",
+            mrpt::RAD2DEG(angle));
+        return false;
+    }
+
+    MRPT_LOG_INFO_FMT(
+        "[imu_preintegration] The IMU started after the first pose, and {map} is tilted %.1f deg: "
+        "starting the graph again with it",
+        mrpt::RAD2DEG(angle));
+    reset_locked(true /* same frames */);
+    keptEnuToMap_ = mrpt::poses::CPose3D(
+        mrpt::gtsam_wrappers::toTPose3D(gtsam::Pose3(R_enu_map, gtsam::Point3::Zero())));
+    return true;
+}
+
 void StateEstimationSmoother::level_enu_to_map_locked()
 {
     // The preintegration factors take gravity from T_enu_to_map, which starts
@@ -5738,15 +5815,7 @@ void StateEstimationSmoother::level_enu_to_map_locked()
     }
     if (!g.newValues.exists(symbol_T_enu_to_map))
     {
-        if (!g.pimParams && recentAccel_.empty())
-        {
-            return;  // no IMU so far: nothing to level, nothing to warn about yet
-        }
-        g.enuLevelDone = true;
-        MRPT_LOG_WARN(
-            "[imu_preintegration] T_enu_to_map reached the solver before it could be leveled "
-            "from the accelerometer: preintegration assumes a level {map} at start");
-        return;
+        return;  // already in the solver: see level_enu_to_map_late_locked()
     }
 
     // Readings just before the reference instant count too: a front end that
@@ -5782,22 +5851,7 @@ void StateEstimationSmoother::level_enu_to_map_locked()
             return;  // not yet: try again on the next update
         }
         // At rest the accelerometer points up:
-        const gtsam::Vector3 up = (R_map_vehicle * sum).normalized();
-
-        // Shortest rotation taking it to +z: about a horizontal axis, so the
-        // azimuth gauge of T_enu_to_map is left as it was.
-        const gtsam::Vector3 z(0, 0, 1);
-        const gtsam::Vector3 axis = up.cross(z);
-        const double         s    = axis.norm();
-        angle                     = std::atan2(s, up.dot(z));
-        if (s > 1e-9)
-        {
-            R_enu_map = gtsam::Rot3::AxisAngle(gtsam::Point3(axis / s), angle);
-        }
-        else if (angle > 1.0)
-        {
-            R_enu_map = gtsam::Rot3::Rx(M_PI);
-        }
+        std::tie(R_enu_map, angle) = leveling_rotation(R_map_vehicle * sum);
     }
 
     const auto         prev = g.newValues.at<gtsam::Pose3>(symbol_T_enu_to_map);

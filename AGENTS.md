@@ -141,7 +141,10 @@ Sensor inputs:
   velocities, gravity along -z of `{enu}` through `T_enu_to_map`, so `{map}` may
   be tilted; before its first solve, `level_enu_to_map_locked()` sets the roll and
   pitch of `T_enu_to_map` from the accelerometer at the pinned first pose, the
-  first pose reading, or the first reading of a wheel odometry that defines `{map}`)
+  first pose reading, or the first reading of a wheel odometry that defines `{map}`;
+  if the IMU starts after the first solve, `level_enu_to_map_late_locked()` averages its
+  first 0.1 s and, for a tilt over 30 deg, resets the graph keeping the frames, with the
+  right roll and pitch)
   once the readings cover it (`attach_imu_factors_locked()`, integrated by
   `integrate_imu_readings()`, see `mola_gtsam_factors`), with a
   covariance floor (`min_sigma_*`); while an estimated geo-reference still has its

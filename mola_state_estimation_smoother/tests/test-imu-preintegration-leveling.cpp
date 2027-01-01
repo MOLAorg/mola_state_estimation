@@ -15,7 +15,7 @@
 /**
  * @file   test-imu-preintegration-leveling.cpp
  * @brief  IMU preintegration with a tilted {map}: T_enu_to_map is leveled from
- *         the accelerometer before its first solve.
+ *         the accelerometer, also if its readings start after the first solve.
  * @author Jose Luis Blanco Claraco
  * @date   Nov 8, 2026
  */
@@ -60,10 +60,12 @@ params:
 // odometry source reports it at the origin of its frame (which, with the
 // first pose pinned, is also {map}), and an IMU on the vehicle reads gravity.
 // With `wheels`, the source is a planar wheel odometry and nothing pins the
-// first pose: its frame defines {map}. Returns the largest distance from the
-// origin and the largest speed of the estimate over the run.
+// first pose: its frame defines {map}. The IMU has no readings before the
+// firstImuK-th instant. Returns the largest distance from the origin and the
+// largest speed of the estimate over the run.
 std::pair<double, double> run_static(
-    const mrpt::poses::CPose3D& vehicleInEnu, bool resetFirst, unsigned firstPoseK, bool wheels)
+    const mrpt::poses::CPose3D& vehicleInEnu, bool resetFirst, unsigned firstPoseK, bool wheels,
+    unsigned firstImuK)
 {
     mola::state_estimation_smoother::StateEstimationSmoother nav;
     nav.initialize(mrpt::containers::yaml::FromText(params(!wheels)));
@@ -92,7 +94,10 @@ std::pair<double, double> run_static(
         imu.set(mrpt::obs::IMU_WX, 0.0);
         imu.set(mrpt::obs::IMU_WY, 0.0);
         imu.set(mrpt::obs::IMU_WZ, 0.0);
-        nav.fuse_imu(imu);
+        if (k >= firstImuK)
+        {
+            nav.fuse_imu(imu);
+        }
 
         // A front end that levels itself from the IMU averages it first, then
         // resets the estimator and sends its first pose right away:
@@ -137,11 +142,11 @@ std::pair<double, double> run_static(
 // {map}, a vehicle at rest would be estimated as falling.
 void check(
     double yawDeg, double pitchDeg, double rollDeg, bool resetFirst = false,
-    unsigned firstPoseK = 5, bool wheels = false)
+    unsigned firstPoseK = 5, bool wheels = false, unsigned firstImuK = 0)
 {
     const auto vehicle = mrpt::poses::CPose3D::FromXYZYawPitchRoll(
         0, 0, 0, mrpt::DEG2RAD(yawDeg), mrpt::DEG2RAD(pitchDeg), mrpt::DEG2RAD(rollDeg));
-    const auto [dist, speed] = run_static(vehicle, resetFirst, firstPoseK, wheels);
+    const auto [dist, speed] = run_static(vehicle, resetFirst, firstPoseK, wheels, firstImuK);
     std::cout << "  max distance " << dist << " m, max speed " << speed << " m/s\n";
     ASSERT_LT_(dist, 0.05);
     ASSERT_LT_(speed, 0.05);
@@ -249,6 +254,10 @@ void test_upside_down() { check(0, 180, 0); }
 // T_enu_to_map in the first solve.
 void test_upside_down_first_pose_with_imu() { check(0, 0, 179, false, 0); }
 void test_upside_down_after_reset() { check(0, 0, 179, true, 101); }
+// The first readings of the IMU come after a few poses, already solved:
+void test_level_late_imu() { check(0, 0, 0, false, 0, false, 25); }
+void test_upside_down_late_imu() { check(0, 0, 179, false, 0, false, 25); }
+void test_on_its_side_late_imu() { check(0, 0, 90, false, 0, false, 5); }
 // A planar wheel odometry defining {map} (nothing pins the first pose):
 void test_nearly_upside_down_wheel_odometry() { check(0, 0, 150, false, 5, true); }
 
@@ -261,6 +270,9 @@ int main(int argc, char** argv)
         {"upside_down", &test_upside_down},
         {"upside_down_after_reset", &test_upside_down_after_reset},
         {"upside_down_first_pose_with_imu", &test_upside_down_first_pose_with_imu},
+        {"level_late_imu", &test_level_late_imu},
+        {"upside_down_late_imu", &test_upside_down_late_imu},
+        {"on_its_side_late_imu", &test_on_its_side_late_imu},
         {"nearly_upside_down_wheel_odometry", &test_nearly_upside_down_wheel_odometry},
         {"reset_motion_while_accelerating", &test_reset_motion_while_accelerating},
     };
