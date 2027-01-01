@@ -1849,8 +1849,7 @@ void StateEstimationSmoother::fuse_odometry_relative_locked(
     // anchor estimated_navstate() extrapolates from when a front end asks for a
     // pose in the source's OWN frame, so it has to track every kept reading.
     update_prediction_residuals_locked(frame_id_idx, odom.timestamp, absolutePoseInOdom.mean);
-    state_.last_raw_pose_by_source[frame_id_idx] =
-        State::RawSourcePose{odom.timestamp, absolutePoseInOdom};
+    set_last_raw_pose_locked(frame_id_idx, odom.timestamp, absolutePoseInOdom);
 
     if (!state_.wheels_odometry_anchor_kf.has_value())
     {
@@ -2898,6 +2897,7 @@ void StateEstimationSmoother::fuse_pose(
     if (params_.async_backend)
     {
         fastPredictor_->note_observation_stamp(timestamp);
+        fastPredictor_->note_raw_pose(frame_id, timestamp, pose.mean, params_);
         enqueue_async(
             timestamp,
             [this, timestamp, pose, frame_id] { fuse_pose_locked(timestamp, pose, frame_id); });
@@ -2923,6 +2923,7 @@ void StateEstimationSmoother::fuse_pose_deferred(
     }
     imu_bias_add_pose(timestamp, mean, frame_id);
     fastPredictor_->note_observation_stamp(timestamp);
+    fastPredictor_->note_raw_pose(frame_id, timestamp, mean, params_);
     {
         std::lock_guard<std::mutex> lk(queueMutex_);
         deferredCovs_.push_back(cov);
@@ -2941,6 +2942,7 @@ void StateEstimationSmoother::fuse_pose_deferred(
             {
                 MRPT_LOG_WARN_STREAM(
                     "fuse_pose_deferred(): covariance unavailable, reading dropped: " << e.what());
+                fastPredictor_->forget_raw_pose(frame_id, timestamp);
                 return;
             }
             fuse_pose_locked(timestamp, mrpt::poses::CPose3DPDFGaussian(mean, c), frame_id);
@@ -3004,7 +3006,7 @@ void StateEstimationSmoother::fuse_pose_locked(
                     if (itRaw != state_.last_raw_pose_by_source.end() &&
                         timestamp > itRaw->second.stamp)
                     {
-                        itRaw->second = State::RawSourcePose{timestamp, poseSanitized};
+                        set_last_raw_pose_locked(frame_id_idx, timestamp, poseSanitized);
                     }
                 }
                 return;
@@ -3205,8 +3207,7 @@ void StateEstimationSmoother::fuse_pose_locked(
         // estimated_navstate() extrapolates from to keep the short-term
         // prediction continuous in the front end's own frame.
         update_prediction_residuals_locked(frame_id_idx, timestamp, poseSanitized.mean);
-        state_.last_raw_pose_by_source[frame_id_idx] =
-            State::RawSourcePose{timestamp, poseSanitized};
+        set_last_raw_pose_locked(frame_id_idx, timestamp, poseSanitized);
     }
 }
 
@@ -3519,6 +3520,20 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
         const auto gyroR = gyro_rotation_for_prediction(
             params_, gyroHistory_.get(), mrpt::Clock::toDouble(rawAnchor.stamp),
             mrpt::Clock::toDouble(timestamp));
+        const auto        itRes = state_.prediction_residuals.find(requestedFrameIdx);
+        UnaidedPrediction unaided;
+        if (!gyroR && itRes != state_.prediction_residuals.end() &&
+            itRes->second.count >= MIN_PREDICTION_RESIDUALS)
+        {
+            unaided = unaided_prediction(itRes->second, params_);
+        }
+        // At the pose itself, the velocity is that of the graph:
+        const auto velocity = unaided.choose(
+            ret.twist, dtPred > SAME_STAMP_TOLERANCE ? rawAnchor.twist : std::nullopt);
+        if (!gyroR)
+        {
+            ret.twist = velocity.twist;
+        }
         if (std::abs(dtPred) > prediction_max_time(params_, gyroR.has_value()))
         {
             return {};
@@ -3532,7 +3547,12 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
         // prediction uncertainty is dominated by the one-step extrapolation, not
         // the absolute {map}-frame keyframe covariance.
         mrpt::poses::CPose3DPDFGaussian rawPdf;
-        const auto                      itRes = state_.prediction_residuals.find(requestedFrameIdx);
+        std::array<double, 6>           varRate{};
+        if (itRes != state_.prediction_residuals.end())
+        {
+            varRate = gyroR ? itRes->second.graphTwist.varRate
+                            : var_rate_over_gap(velocity.varRate, dtPred, unaided.meanDt);
+        }
         if (params_.predict_covariance_from_residuals &&
             itRes != state_.prediction_residuals.end() &&
             itRes->second.count >= MIN_PREDICTION_RESIDUALS)
@@ -3540,8 +3560,7 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
             rawPdf = extrapolate_pose_pdf(
                 params_, rawAnchor.pose, ret.twist,
                 prediction_twist_cov_from_residuals(
-                    params_, itRes->second.varRate, anchorTwistCov, state_.last_input_gap_end,
-                    rawAnchor.stamp),
+                    params_, varRate, anchorTwistCov, state_.last_input_gap_end, rawAnchor.stamp),
                 dtPred, false /* no random walk: in the residuals already */, gyroR,
                 imuTranslation);
         }
@@ -3556,11 +3575,9 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
             const bool fromResiduals = params_.predict_covariance_from_residuals &&
                                        itRes != state_.prediction_residuals.end() &&
                                        itRes->second.count >= MIN_PREDICTION_RESIDUALS;
-            std::array<double, 6> varRate{};
-            long                  resCount = 0;
+            long resCount = 0;
             if (itRes != state_.prediction_residuals.end())
             {
-                varRate  = itRes->second.varRate;
                 resCount = static_cast<long>(itRes->second.count);
             }
             prediction_split_dump(
@@ -6633,14 +6650,15 @@ std::shared_ptr<const Snapshot> StateEstimationSmoother::build_snapshot_locked()
     // Each source's own last raw pose in {odom_i}, for the frame-local path.
     for (const auto& [id, raw] : state_.last_raw_pose_by_source)
     {
-        snap->lastRawPoseBySource[id] =
-            Snapshot::RawSourcePose{raw.stamp, raw.pose, motion_for_prediction_locked(raw.stamp)};
+        snap->lastRawPoseBySource[id] = Snapshot::RawSourcePose{
+            raw.stamp, raw.pose, motion_for_prediction_locked(raw.stamp), raw.twist};
     }
     for (const auto& [id, res] : state_.prediction_residuals)
     {
         if (res.count >= MIN_PREDICTION_RESIDUALS)
         {
-            snap->predictionVarRate[id] = res.varRate;
+            snap->predictionVarRate[id] = res.graphTwist.varRate;
+            snap->unaidedPrediction[id] = unaided_prediction(res, params_);
         }
     }
     snap->lastInputGapEnd = state_.last_input_gap_end;
@@ -6717,6 +6735,22 @@ NavState StateEstimationSmoother::get_latest_state_and_covariance(const frame_in
     return ns;
 }
 
+void StateEstimationSmoother::set_last_raw_pose_locked(
+    const odometry_frameid_t src, const mrpt::Clock::time_point& t,
+    const mrpt::poses::CPose3DPDFGaussian& pose)
+{
+    const auto it = state_.last_raw_pose_by_source.find(src);
+    if (it == state_.last_raw_pose_by_source.end())
+    {
+        state_.last_raw_pose_by_source[src] = State::RawSourcePose{t, pose, std::nullopt};
+        return;
+    }
+    auto& last = it->second;
+    update_twist_from_poses(params_, last.stamp, last.pose.mean, t, pose.mean, last.twist);
+    last.stamp = t;
+    last.pose  = pose;
+}
+
 void StateEstimationSmoother::update_prediction_residuals_locked(
     const odometry_frameid_t src, const mrpt::Clock::time_point& t,
     const mrpt::poses::CPose3D& pose)
@@ -6737,57 +6771,77 @@ void StateEstimationSmoother::update_prediction_residuals_locked(
     }
 
     // What the frame-local prediction would have said for this reading:
-    const auto predicted =
-        itRaw->second.pose.mean + body_twist_delta(params_, *state_.filtered_predict_twist, dt);
-    const auto err = pose - predicted;
-    const auto rot = mrpt::poses::Lie::SO<3>::log(err.getRotationMatrix());
-
-    const std::array<double, 6> r = {err.x(), err.y(), err.z(), rot[0], rot[1], rot[2]};
-
-    std::array<double, 6> q{};
-    for (size_t i = 0; i < r.size(); i++)
+    auto&      s             = state_.prediction_residuals[src];
+    const auto squaredErrors = [&](const mrpt::math::TTwist3D& twist, const double scale)
     {
-        q[i] = mrpt::square(r[i] / dt);
-    }
+        const auto predicted = itRaw->second.pose.mean + body_twist_delta(params_, twist, dt);
+        const auto err       = pose - predicted;
+        const auto rot       = mrpt::poses::Lie::SO<3>::log(err.getRotationMatrix());
 
-    auto& s = state_.prediction_residuals[src];
+        const std::array<double, 6> r = {err.x(), err.y(), err.z(), rot[0], rot[1], rot[2]};
+
+        std::array<double, 6> q{};
+        for (size_t i = 0; i < r.size(); i++)
+        {
+            q[i] = mrpt::square(scale * r[i] / dt);
+        }
+        return q;
+    };
+    const auto& graphTwist = *state_.filtered_predict_twist;
+    // Under an acceleration, the error of a constant twist per unit time grows
+    // with the time (see var_rate_over_gap()):
+    const double unaidedScale = (s.meanDt > 0 && dt > s.meanDt) ? s.meanDt / dt : 1.0;
 
     // Warm-up, while these errors are not used yet: seed the running mean with
     // their per-axis median, so a start-up transient (e.g. a source that is
     // already moving when the estimator assumes rest) cannot set it.
-    if (s.count < MIN_PREDICTION_RESIDUALS)
+    const bool   warmingUp = s.count < MIN_PREDICTION_RESIDUALS;
+    const double tau       = std::max(1e-3, params_.predict_residual_time_const);
+    const double alpha     = 1.0 - std::exp(-dt / tau);
+    s.count++;
+    s.meanDt += (dt - s.meanDt) * (warmingUp ? 1.0 / static_cast<double>(s.count) : alpha);
+
+    const auto update = [&](State::PredictionResiduals::Errors& e, const std::array<double, 6>& q)
     {
-        s.warmup.push_back(q);
-        s.count++;
-        if (s.count == MIN_PREDICTION_RESIDUALS)
+        if (!warmingUp)
         {
             for (size_t i = 0; i < q.size(); i++)
             {
-                std::vector<double> v;
-                v.reserve(s.warmup.size());
-                for (const auto& w : s.warmup)
-                {
-                    v.push_back(w[i]);
-                }
-                const auto mid = v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2);
-                std::nth_element(v.begin(), mid, v.end());
-                s.varRate[i] = *mid;
+                // One gross error (a failed registration) must not dominate the mean:
+                const double qi =
+                    std::min(q[i], 25.0 * std::max(e.varRate[i], MIN_PREDICTION_VAR_RATE));
+                e.varRate[i] += alpha * (qi - e.varRate[i]);
             }
-            s.warmup.clear();
-            s.warmup.shrink_to_fit();
+            return;
         }
-        return;
-    }
-
-    const double tau   = std::max(1e-3, params_.predict_residual_time_const);
-    const double alpha = 1.0 - std::exp(-dt / tau);
-    for (size_t i = 0; i < q.size(); i++)
+        e.warmup.push_back(q);
+        if (s.count < MIN_PREDICTION_RESIDUALS)
+        {
+            return;
+        }
+        for (size_t i = 0; i < q.size(); i++)
+        {
+            std::vector<double> v;
+            v.reserve(e.warmup.size());
+            for (const auto& w : e.warmup)
+            {
+                v.push_back(w[i]);
+            }
+            const auto mid = v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2);
+            std::nth_element(v.begin(), mid, v.end());
+            e.varRate[i] = *mid;
+        }
+        e.warmup.clear();
+        e.warmup.shrink_to_fit();
+    };
+    update(s.graphTwist, squaredErrors(graphTwist, 1.0));
+    if (params_.predict_twist_from_poses)
     {
-        // One gross error (a failed registration) must not dominate the mean:
-        const double qi = std::min(q[i], 25.0 * std::max(s.varRate[i], MIN_PREDICTION_VAR_RATE));
-        s.varRate[i] += alpha * (qi - s.varRate[i]);
+        update(s.graphTwistUnaided, squaredErrors(graphTwist, unaidedScale));
+        update(
+            s.posesTwistUnaided,
+            squaredErrors(itRaw->second.twist.value_or(graphTwist), unaidedScale));
     }
-    s.count++;
 }
 
 void StateEstimationSmoother::update_predict_twist_filter_locked(

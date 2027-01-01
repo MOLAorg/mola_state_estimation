@@ -755,6 +755,12 @@ the accelerometer, 6 s is adequate (``MOLA_NAVSTATE_IMU_PROPAGATION_MAX_TIME=6``
 prediction stays under 1 m, 90 % of the times, for some 4 to 6 s, against 2 s with a constant velocity,
 though only for 2 to 2.6 s on stairs and in shafts.
 
+Without a gyroscope, the velocity of the graph follows an acceleration or a turn about one second late. For
+vehicles that move smoothly, such as cars, ``predict_twist_from_poses`` (env. variable
+``MOLA_NAVSTATE_TWIST_FROM_POSES``, off by default) lets the predictions in the frame of an odometry source take
+their velocity from its last poses instead, where that has been more accurate. It matters most when some scans are
+missed, e.g. with a busy CPU. Do not use it with hand-held sensors: a wrong pose would be taken as their velocity.
+
 
 5.1. Kinematic factors
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

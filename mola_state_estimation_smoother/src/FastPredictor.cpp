@@ -58,6 +58,40 @@ void FastPredictor::note_observation_stamp(const mrpt::Clock::time_point& obsSta
     }
 }
 
+void FastPredictor::forget_raw_pose(
+    const std::string& frame_id, const mrpt::Clock::time_point& stamp)
+{
+    std::lock_guard<std::mutex> lck(mtx_);
+
+    const auto it = newestRawPose_.find(frame_id);
+    if (it != newestRawPose_.end() && it->second.stamp == stamp)
+    {
+        newestRawPose_.erase(it);
+    }
+}
+
+void FastPredictor::note_raw_pose(
+    const std::string& frame_id, const mrpt::Clock::time_point& stamp,
+    const mrpt::poses::CPose3D& pose, const Parameters& params)
+{
+    std::lock_guard<std::mutex> lck(mtx_);
+
+    const auto it = newestRawPose_.find(frame_id);
+    if (it == newestRawPose_.end())
+    {
+        newestRawPose_[frame_id] = {stamp, pose, std::nullopt};
+        return;
+    }
+    auto& last = it->second;
+    if (mrpt::system::timeDifference(last.stamp, stamp) <= 0)
+    {
+        return;
+    }
+    update_twist_from_poses(params, last.stamp, last.pose, stamp, pose, last.twist);
+    last.stamp = stamp;
+    last.pose  = pose;
+}
+
 std::optional<mrpt::Clock::time_point> FastPredictor::get_current_extrapolated_stamp() const
 {
     std::lock_guard<std::mutex> lck(mtx_);
@@ -74,6 +108,7 @@ void FastPredictor::clear()
 {
     std::lock_guard<std::mutex> lck(mtx_);
     snapshot_.reset();
+    newestRawPose_.clear();
     lastObsStamp_.reset();
 }
 
@@ -82,9 +117,14 @@ std::optional<NavState> FastPredictor::predict(
     mrpt::Clock::time_point* anchorStampOut) const
 {
     std::shared_ptr<const Snapshot> snap;
+    std::optional<StampedPose>      newestRaw;
     {
         std::lock_guard<std::mutex> lck(mtx_);
         snap = snapshot_;
+        if (const auto it = newestRawPose_.find(frame_id); it != newestRawPose_.end())
+        {
+            newestRaw = it->second;
+        }
     }
     if (!snap || !snap->valid)
     {
@@ -210,13 +250,38 @@ std::optional<NavState> FastPredictor::predict(
             return ret;
         }
 
-        const auto&  rawAnchor = itRaw->second;
-        const double dtPred    = mrpt::system::timeDifference(rawAnchor.stamp, t_query);
+        auto rawAnchor = itRaw->second;
         // The gyroscope rotation since that pose, read once for the limit and the
         // extrapolation.
         const auto gyroR = gyro_rotation_for_prediction(
             params, gyro_.get(), mrpt::Clock::toDouble(rawAnchor.stamp),
             mrpt::Clock::toDouble(t_query));
+        // Without it, start from the newest pose of the source, also if the
+        // backend has not solved with it yet (with the covariance of the last one
+        // it knows: only the increments matter in that frame).
+        UnaidedPrediction unaided;
+        if (const auto it = snap->unaidedPrediction.find(itRaw->first);
+            it != snap->unaidedPrediction.end())
+        {
+            unaided = it->second;
+        }
+        if (params.predict_twist_from_poses && !gyroR && newestRaw &&
+            mrpt::system::timeDifference(rawAnchor.stamp, newestRaw->stamp) >= 0 &&
+            mrpt::system::timeDifference(newestRaw->stamp, t_query) >= 0)
+        {
+            rawAnchor.stamp     = newestRaw->stamp;
+            rawAnchor.pose.mean = newestRaw->pose;
+            rawAnchor.motion.reset();
+            rawAnchor.twist = newestRaw->twist;
+        }
+        const double dtPred = mrpt::system::timeDifference(rawAnchor.stamp, t_query);
+        // At the pose itself, the velocity is that of the graph:
+        const auto velocity = unaided.choose(
+            ret.twist, dtPred > SAME_STAMP_TOLERANCE ? rawAnchor.twist : std::nullopt);
+        if (!gyroR)
+        {
+            ret.twist = velocity.twist;
+        }
         if (std::abs(dtPred) > prediction_max_time(params, gyroR.has_value()))
         {
             return std::nullopt;
@@ -228,12 +293,18 @@ std::optional<NavState> FastPredictor::predict(
         const auto                      itRes = snap->predictionVarRate.find(itRaw->first);
         const bool                      fromResiduals =
             params.predict_covariance_from_residuals && itRes != snap->predictionVarRate.end();
+        std::array<double, 6> varRate{};
+        if (itRes != snap->predictionVarRate.end())
+        {
+            varRate =
+                gyroR ? itRes->second : var_rate_over_gap(velocity.varRate, dtPred, unaided.meanDt);
+        }
         if (fromResiduals)
         {
             rawPdf = extrapolate_pose_pdf(
                 params, rawAnchor.pose, ret.twist,
                 prediction_twist_cov_from_residuals(
-                    params, itRes->second, anchorTwistCov, snap->lastInputGapEnd, rawAnchor.stamp),
+                    params, varRate, anchorTwistCov, snap->lastInputGapEnd, rawAnchor.stamp),
                 dtPred, false /* no random walk: in the residuals already */, gyroR,
                 imuTranslation);
         }
@@ -247,11 +318,6 @@ std::optional<NavState> FastPredictor::predict(
         {
             // Same snapshot and inputs as the prediction; the snapshot keeps the
             // residual rates but not their count.
-            std::array<double, 6> varRate{};
-            if (itRes != snap->predictionVarRate.end())
-            {
-                varRate = itRes->second;
-            }
             prediction_split_dump(
                 params, t_query, frame_id, rawAnchor.pose, ret.twist,
                 fromResiduals

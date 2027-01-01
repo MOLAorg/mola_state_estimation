@@ -58,6 +58,7 @@ void Parameters::loadFrom(const mrpt::containers::yaml& cfg)
     MCP_LOAD_OPT(cfg, accelerometer_propagation);
     MCP_LOAD_OPT(cfg, accelerometer_propagation_min_time);
     MCP_LOAD_OPT(cfg, predict_covariance_from_residuals);
+    MCP_LOAD_OPT(cfg, predict_twist_from_poses);
     MCP_LOAD_OPT(cfg, predict_residual_time_const);
     // Wheel odometry is always fused as relative increments. The key is still
     // accepted when set to true, so existing configuration files keep working.
