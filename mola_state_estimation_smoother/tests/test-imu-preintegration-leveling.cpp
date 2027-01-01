@@ -49,7 +49,7 @@ params:
     sliding_window_length: 2.0
     relative_pose_increment_sigma_lin: 0.02
     relative_pose_increment_sigma_ang: 1e-5
-    min_time_difference_to_create_new_frame: 0.01
+    min_time_difference_to_create_new_frame: 0.001
     estimate_geo_reference: false
     imu_preintegration:
         enabled: true
@@ -65,7 +65,7 @@ params:
 // the origin and the largest speed of the estimate over the run.
 std::pair<double, double> run_static(
     const mrpt::poses::CPose3D& vehicleInEnu, bool resetFirst, unsigned firstPoseK, bool wheels,
-    unsigned firstImuK, unsigned imuLagK)
+    unsigned firstImuK, unsigned imuLagK, unsigned readingsPerPose)
 {
     mola::state_estimation_smoother::StateEstimationSmoother nav;
     nav.initialize(mrpt::containers::yaml::FromText(params(!wheels)));
@@ -74,9 +74,8 @@ std::pair<double, double> run_static(
     const auto g_body =
         vehicleInEnu.inverseRotateVector(mrpt::math::TVector3D(0, 0, 9.81));  // reads "up"
 
-    constexpr double   IMU_DT          = 0.01;
-    constexpr unsigned READINGS_PER_KF = 10;
-    constexpr double   DURATION        = 5.0;
+    constexpr double IMU_DT   = 0.01;
+    constexpr double DURATION = 5.0;
 
     double   maxDist  = 0;
     double   maxSpeed = 0;
@@ -106,7 +105,7 @@ std::pair<double, double> run_static(
         {
             nav.reset();
         }
-        if (k < firstPoseK || (k - firstPoseK) % READINGS_PER_KF != 0)
+        if (k < firstPoseK || (k - firstPoseK) % readingsPerPose != 0)
         {
             continue;
         }
@@ -142,12 +141,13 @@ std::pair<double, double> run_static(
 // {map}, a vehicle at rest would be estimated as falling.
 void check(
     double yawDeg, double pitchDeg, double rollDeg, bool resetFirst = false,
-    unsigned firstPoseK = 5, bool wheels = false, unsigned firstImuK = 0, unsigned imuLagK = 0)
+    unsigned firstPoseK = 5, bool wheels = false, unsigned firstImuK = 0, unsigned imuLagK = 0,
+    unsigned readingsPerPose = 10)
 {
     const auto vehicle = mrpt::poses::CPose3D::FromXYZYawPitchRoll(
         0, 0, 0, mrpt::DEG2RAD(yawDeg), mrpt::DEG2RAD(pitchDeg), mrpt::DEG2RAD(rollDeg));
     const auto [dist, speed] =
-        run_static(vehicle, resetFirst, firstPoseK, wheels, firstImuK, imuLagK);
+        run_static(vehicle, resetFirst, firstPoseK, wheels, firstImuK, imuLagK, readingsPerPose);
     std::cout << "  max distance " << dist << " m, max speed " << speed << " m/s\n";
     ASSERT_LT_(dist, 0.05);
     ASSERT_LT_(speed, 0.05);
@@ -311,6 +311,8 @@ void test_upside_down_late_imu() { check(0, 0, 179, false, 0, false, 25); }
 void test_on_its_side_late_imu() { check(0, 0, 90, false, 0, false, 5); }
 // ... and all of them arrive later than the poses:
 void test_upside_down_lagging_imu() { check(0, 0, 179, false, 0, false, 25, 20); }
+// ... each one at the time of a pose:
+void test_upside_down_lagging_imu_fast_poses() { check(0, 0, 179, false, 0, false, 25, 20, 1); }
 // A planar wheel odometry defining {map} (nothing pins the first pose):
 void test_nearly_upside_down_wheel_odometry() { check(0, 0, 150, false, 5, true); }
 
@@ -327,6 +329,7 @@ int main(int argc, char** argv)
         {"upside_down_late_imu", &test_upside_down_late_imu},
         {"on_its_side_late_imu", &test_on_its_side_late_imu},
         {"upside_down_lagging_imu", &test_upside_down_lagging_imu},
+        {"upside_down_lagging_imu_fast_poses", &test_upside_down_lagging_imu_fast_poses},
         {"nearly_upside_down_wheel_odometry", &test_nearly_upside_down_wheel_odometry},
         {"reset_motion_while_accelerating", &test_reset_motion_while_accelerating},
         {"readings_before_a_reset", &test_readings_before_a_reset},

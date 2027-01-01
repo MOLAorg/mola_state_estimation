@@ -5796,14 +5796,15 @@ bool StateEstimationSmoother::level_enu_to_map_late_locked()
     // Average the readings of a short time, so that a single shake does not decide:
     // those around that attitude, in case the vehicle turns, and after the first pose
     // (readings from before a reset are still in the buffer).
-    constexpr double MIN_TIME   = 0.1;  // [s]
-    const double     tFirstPose = g.enuLevelRef->first;
+    constexpr double MIN_TIME        = 0.1;  // [s]
+    constexpr double MAX_TO_ATTITUDE = 0.15;  // [s], enough readings on one side only
+    const double     tFirstPose      = g.enuLevelRef->first;
 
     gtsam::Vector3                           sum = gtsam::Vector3::Zero();
     std::optional<std::pair<double, double>> interval;
     for (const auto& [t, acc] : recentAccel_)
     {
-        if (t <= tFirstPose || std::abs(t - tKf) > MIN_TIME)
+        if (t <= tFirstPose || std::abs(t - tKf) > MAX_TO_ATTITUDE)
         {
             continue;
         }
