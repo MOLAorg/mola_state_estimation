@@ -119,15 +119,41 @@ double run(const double imuAttitudeSigmaDeg)
     return roll;
 }
 
+/// By default, attitude readings are fused only with a geo-reference.
+void test_automatic_sigma()
+{
+    mola::state_estimation_smoother::Parameters p;
+    ASSERT_EQUAL_(p.imu_attitude_sigma_in_use(), 0.0);
+
+    p.estimate_geo_reference = true;
+    ASSERT_EQUAL_(p.imu_attitude_sigma_in_use(), 2.0);
+
+    p.estimate_geo_reference = false;
+    p.fixed_geo_reference    = mola::Georeferencing();
+    ASSERT_EQUAL_(p.imu_attitude_sigma_in_use(), 2.0);
+
+    p.imu_attitude_sigma_deg = 0.0;
+    ASSERT_EQUAL_(p.imu_attitude_sigma_in_use(), 0.0);
+
+    p.fixed_geo_reference.reset();
+    p.imu_attitude_sigma_deg = 5.0;
+    ASSERT_EQUAL_(p.imu_attitude_sigma_in_use(), 5.0);
+}
+
 }  // namespace
 
 int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
 {
     try
     {
+        test_automatic_sigma();
+
         // Fused, the placeholder tilts the level vehicle by a few degrees:
         const double rollWithAttitude = run(2.0);
         ASSERT_(std::abs(rollWithAttitude) > mrpt::DEG2RAD(1.0));
+
+        // By default, it is fused only with a geo-reference, as here:
+        ASSERT_NEAR_(run(-1.0), rollWithAttitude, 1e-9);
 
         // Ignored, the accelerometer alone keeps it level:
         const double rollIgnored = run(0.0);
