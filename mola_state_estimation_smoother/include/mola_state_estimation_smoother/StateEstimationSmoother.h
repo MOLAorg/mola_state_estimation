@@ -1177,6 +1177,12 @@ class StateEstimationSmoother : public mola::NavStateFilter,
     /// roll and pitch from the accelerometer, so a tilted {map} starts right.
     void level_enu_to_map_locked();
 
+    /// IMU preintegration: for an IMU whose readings start after the first
+    /// solve, which took {map} as level. Returns whether {map} turns out to be far
+    /// from level, in which case the graph has been started again with the right
+    /// roll and pitch of T_enu_to_map.
+    [[nodiscard]] bool level_enu_to_map_late_locked();
+
     /// Whether the first keyframe is linked to the {map} origin
     /// (link_first_pose_to_reference_origin_sigma), which only holds until a
     /// pose has defined {map}.
