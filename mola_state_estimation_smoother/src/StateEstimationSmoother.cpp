@@ -5768,25 +5768,42 @@ bool StateEstimationSmoother::level_enu_to_map_late_locked()
     auto&       g  = *state_.gtsam;
     if (ip.gyro_only || params_.fixed_geo_reference.has_value() || g.enuLevelDone ||
         !g.enuLevelRef || mapDefinedBeforeReset_ || g.newValues.exists(symbol_T_enu_to_map) ||
-        state_.last_estimated_states.empty())
+        recentAccel_.empty())
+    {
+        return false;
+    }
+
+    // An attitude to compare them with: the newest one that is solved, not a guess,
+    // and that is not ahead of the readings, which may arrive later than the poses.
+    std::optional<frame_index_t> kf;
+    double                       tKf = 0;
+    const auto&                  kfs = state_.stamp2frame_index.getDirectMap();
+    for (auto it = kfs.rbegin(); it != kfs.rend() && !kf; ++it)
+    {
+        tKf = key_stamp_seconds(it->first);
+        if (tKf <= recentAccel_.back().first && !g.newValues.exists(T(it->second)))
+        {
+            kf = it->second;
+        }
+    }
+    const auto itKf =
+        kf ? state_.last_estimated_states.find(*kf) : state_.last_estimated_states.end();
+    if (itKf == state_.last_estimated_states.end())
     {
         return false;
     }
 
     // Average the readings of a short time, so that a single shake does not decide:
-    // those around the last solved attitude, in case the vehicle turns, and after the
-    // first pose (readings from before a reset are still in the buffer).
-    constexpr double MIN_TIME = 0.1;  // [s]
-
-    const auto&  lastSolved = *state_.last_estimated_states.rbegin();
-    const double tSolved    = key_stamp_seconds(state_.stamp2frame_index.inverse(lastSolved.first));
-    const double tFirstPose = g.enuLevelRef->first;
+    // those around that attitude, in case the vehicle turns, and after the first pose
+    // (readings from before a reset are still in the buffer).
+    constexpr double MIN_TIME   = 0.1;  // [s]
+    const double     tFirstPose = g.enuLevelRef->first;
 
     gtsam::Vector3                           sum = gtsam::Vector3::Zero();
     std::optional<std::pair<double, double>> interval;
     for (const auto& [t, acc] : recentAccel_)
     {
-        if (t <= tFirstPose || std::abs(t - tSolved) > MIN_TIME)
+        if (t <= tFirstPose || std::abs(t - tKf) > MIN_TIME)
         {
             continue;
         }
@@ -5797,7 +5814,7 @@ bool StateEstimationSmoother::level_enu_to_map_late_locked()
     {
         return false;
     }
-    const auto R_map_vehicle = mrpt::gtsam_wrappers::toPose3(lastSolved.second.pose).rotation();
+    const auto R_map_vehicle      = mrpt::gtsam_wrappers::toPose3(itKf->second.pose).rotation();
     const auto [R_enu_map, angle] = leveling_rotation(R_map_vehicle * sum);
 
     // The solver itself corrects a small tilt. The vehicle may be moving, so its

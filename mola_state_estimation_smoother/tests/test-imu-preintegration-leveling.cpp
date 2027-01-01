@@ -61,11 +61,11 @@ params:
 // first pose pinned, is also {map}), and an IMU on the vehicle reads gravity.
 // With `wheels`, the source is a planar wheel odometry and nothing pins the
 // first pose: its frame defines {map}. The IMU has no readings before the
-// firstImuK-th instant. Returns the largest distance from the origin and the
-// largest speed of the estimate over the run.
+// firstImuK-th instant, and they arrive imuLagK instants late. Returns the largest distance from
+// the origin and the largest speed of the estimate over the run.
 std::pair<double, double> run_static(
     const mrpt::poses::CPose3D& vehicleInEnu, bool resetFirst, unsigned firstPoseK, bool wheels,
-    unsigned firstImuK)
+    unsigned firstImuK, unsigned imuLagK)
 {
     mola::state_estimation_smoother::StateEstimationSmoother nav;
     nav.initialize(mrpt::containers::yaml::FromText(params(!wheels)));
@@ -83,10 +83,11 @@ std::pair<double, double> run_static(
     unsigned solves   = 0;
     for (unsigned k = 0; k * IMU_DT < DURATION; k++)
     {
-        const double t = 1.0 + k * IMU_DT;
+        const double t   = 1.0 + k * IMU_DT;
+        const auto   now = mrpt::Clock::fromDouble(t);
 
         mrpt::obs::CObservationIMU imu;
-        imu.timestamp   = mrpt::Clock::fromDouble(t);
+        imu.timestamp   = mrpt::Clock::fromDouble(t - imuLagK * IMU_DT);
         imu.sensorLabel = "imu";
         imu.set(mrpt::obs::IMU_X_ACC, g_body.x);
         imu.set(mrpt::obs::IMU_Y_ACC, g_body.y);
@@ -94,7 +95,7 @@ std::pair<double, double> run_static(
         imu.set(mrpt::obs::IMU_WX, 0.0);
         imu.set(mrpt::obs::IMU_WY, 0.0);
         imu.set(mrpt::obs::IMU_WZ, 0.0);
-        if (k >= firstImuK)
+        if (k >= firstImuK + imuLagK)
         {
             nav.fuse_imu(imu);
         }
@@ -112,17 +113,16 @@ std::pair<double, double> run_static(
         if (wheels)
         {
             mrpt::obs::CObservationOdometry odom;
-            odom.timestamp = imu.timestamp;
+            odom.timestamp = now;
             odom.odometry  = mrpt::poses::CPose2D(0, 0, 0);
             nav.fuse_odometry(odom, "wheels_odom");
         }
         else
         {
             nav.fuse_pose(
-                imu.timestamp, mrpt::poses::CPose3DPDFGaussian(mrpt::poses::CPose3D(), cov),
-                "odom");
+                now, mrpt::poses::CPose3DPDFGaussian(mrpt::poses::CPose3D(), cov), "odom");
         }
-        const auto ns = nav.estimated_navstate(imu.timestamp, "map");
+        const auto ns = nav.estimated_navstate(now, "map");
         if (!ns)
         {
             continue;
@@ -142,11 +142,12 @@ std::pair<double, double> run_static(
 // {map}, a vehicle at rest would be estimated as falling.
 void check(
     double yawDeg, double pitchDeg, double rollDeg, bool resetFirst = false,
-    unsigned firstPoseK = 5, bool wheels = false, unsigned firstImuK = 0)
+    unsigned firstPoseK = 5, bool wheels = false, unsigned firstImuK = 0, unsigned imuLagK = 0)
 {
     const auto vehicle = mrpt::poses::CPose3D::FromXYZYawPitchRoll(
         0, 0, 0, mrpt::DEG2RAD(yawDeg), mrpt::DEG2RAD(pitchDeg), mrpt::DEG2RAD(rollDeg));
-    const auto [dist, speed] = run_static(vehicle, resetFirst, firstPoseK, wheels, firstImuK);
+    const auto [dist, speed] =
+        run_static(vehicle, resetFirst, firstPoseK, wheels, firstImuK, imuLagK);
     std::cout << "  max distance " << dist << " m, max speed " << speed << " m/s\n";
     ASSERT_LT_(dist, 0.05);
     ASSERT_LT_(speed, 0.05);
@@ -308,6 +309,8 @@ void test_upside_down_after_reset() { check(0, 0, 179, true, 101); }
 void test_level_late_imu() { check(0, 0, 0, false, 0, false, 25); }
 void test_upside_down_late_imu() { check(0, 0, 179, false, 0, false, 25); }
 void test_on_its_side_late_imu() { check(0, 0, 90, false, 0, false, 5); }
+// ... and all of them arrive later than the poses:
+void test_upside_down_lagging_imu() { check(0, 0, 179, false, 0, false, 25, 20); }
 // A planar wheel odometry defining {map} (nothing pins the first pose):
 void test_nearly_upside_down_wheel_odometry() { check(0, 0, 150, false, 5, true); }
 
@@ -323,6 +326,7 @@ int main(int argc, char** argv)
         {"level_late_imu", &test_level_late_imu},
         {"upside_down_late_imu", &test_upside_down_late_imu},
         {"on_its_side_late_imu", &test_on_its_side_late_imu},
+        {"upside_down_lagging_imu", &test_upside_down_lagging_imu},
         {"nearly_upside_down_wheel_odometry", &test_nearly_upside_down_wheel_odometry},
         {"reset_motion_while_accelerating", &test_reset_motion_while_accelerating},
         {"readings_before_a_reset", &test_readings_before_a_reset},
