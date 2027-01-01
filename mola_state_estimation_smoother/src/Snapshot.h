@@ -23,8 +23,10 @@
 #include <mola_kernel/interfaces/NavStateFilter.h>  // NavState
 #include <mrpt/containers/bimap.h>
 #include <mrpt/core/Clock.h>
+#include <mrpt/math/TTwist3D.h>
 #include <mrpt/poses/CPose3DPDFGaussian.h>
 
+#include <Eigen/Dense>
 #include <array>
 #include <cstdint>
 #include <map>
@@ -33,6 +35,57 @@
 
 namespace mola::state_estimation_smoother
 {
+/** How to predict, without a gyroscope, the next pose of an odometry source.
+ *  By default, with the twist of the newest keyframe. With
+ *  Parameters::predict_twist_from_poses, with that one or with the one of the last
+ *  poses of the source, whichever has been closer, apart for the linear and the
+ *  angular velocities. */
+struct UnaidedPrediction
+{
+    /// Running prediction errors with the twist of the newest keyframe, see
+    /// twist_cov_from_residuals()
+    std::array<double, 6> graphVarRate{};
+    /// The same with the twist of the poses, if it may be used
+    std::optional<std::array<double, 6>> posesVarRate;
+    /// Mean time between the poses [s], or 0 not to let the errors grow over gaps
+    double meanDt = 0;
+
+    /// A velocity and its errors
+    struct Velocity
+    {
+        mrpt::math::TTwist3D  twist;
+        std::array<double, 6> varRate{};
+    };
+
+    /// posesTwist: empty if unknown, e.g. after a gap
+    [[nodiscard]] Velocity choose(
+        const mrpt::math::TTwist3D&                graphTwist,
+        const std::optional<mrpt::math::TTwist3D>& posesTwist) const
+    {
+        Velocity ret{graphTwist, graphVarRate};
+        if (!posesTwist || !posesVarRate)
+        {
+            return ret;
+        }
+        const auto sum3 = [](const std::array<double, 6>& v, size_t i0)
+        { return v[i0] + v[i0 + 1] + v[i0 + 2]; };
+
+        for (const size_t i0 : {0, 3})  // linear, angular
+        {
+            if (sum3(*posesVarRate, i0) >= sum3(graphVarRate, i0))
+            {
+                continue;
+            }
+            for (size_t i = i0; i < i0 + 3; i++)
+            {
+                ret.twist[static_cast<int>(i)] = (*posesTwist)[static_cast<int>(i)];
+                ret.varRate[i]                 = (*posesVarRate)[i];
+            }
+        }
+        return ret;
+    }
+};
+
 /** Attitude and velocity of the vehicle at an instant, as solved. */
 struct MotionState
 {
@@ -84,12 +137,16 @@ struct Snapshot
         mrpt::Clock::time_point         stamp;
         mrpt::poses::CPose3DPDFGaussian pose;  //!< in {odom_i}
         std::optional<MotionState>      motion;  //!< for accelerometer_propagation only
+        /// See update_twist_from_poses()
+        std::optional<mrpt::math::TTwist3D> twist;
     };
     std::map<odometry_frameid_t, RawSourcePose> lastRawPoseBySource;
 
     /// Sources with enough prediction errors: their mean squared error per unit
     /// time squared (see State::prediction_residuals).
     std::map<odometry_frameid_t, std::array<double, 6>> predictionVarRate;
+    /// The same sources, for the predictions that no gyroscope covers.
+    std::map<odometry_frameid_t, UnaidedPrediction> unaidedPrediction;
 
     /// See State::last_input_gap_end.
     std::optional<mrpt::Clock::time_point> lastInputGapEnd;
