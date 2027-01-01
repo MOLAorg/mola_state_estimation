@@ -517,7 +517,11 @@ class StateEstimationSmoother : public mola::NavStateFilter,
                 std::vector<std::array<double, 6>> warmup;
             };
             Errors graphTwist;  //!< With the twist of the newest keyframe
-            Errors posesTwist;  //!< With RawSourcePose::twist
+            /// Only with predict_twist_from_poses, for predictions without a
+            /// gyroscope: errors over a gap count as over the usual time between
+            /// poses (see var_rate_over_gap()).
+            Errors graphTwistUnaided;
+            Errors posesTwistUnaided;  //!< The same with RawSourcePose::twist
             size_t count = 0;
             /// Running mean of the time between poses [s]
             double meanDt = 0;

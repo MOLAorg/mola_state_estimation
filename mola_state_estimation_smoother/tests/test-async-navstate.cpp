@@ -160,7 +160,7 @@ void test_equivalence()
 // With predict_twist_from_poses, while the backend is late the prediction in the
 // frame of a source starts from the newest pose of that source, not from the last
 // one the backend solved with.
-void test_late_backend()
+void test_late_backend(const bool covarianceFails)
 {
     constexpr double JUMP = 0.5;  // [m]
 
@@ -194,13 +194,35 @@ void test_late_backend()
     const auto nav = est.estimated_navstate(stamp_of(NUM_POSES + 1), ODOM_FRAME);
 
     // Let the backend go on before any check that may throw:
-    covariance.set_value(pose_at(0).cov);
+    if (covarianceFails)
+    {
+        covariance.set_exception(std::make_exception_ptr(std::runtime_error("no covariance")));
+    }
+    else
+    {
+        covariance.set_value(pose_at(0).cov);
+    }
 
     ASSERT_(nav.has_value());
     const auto expected = moved + mrpt::poses::CPose3D(VELOCITY_X * POSE_DT, 0, 0, 0, 0, 0);
     std::cout << "late backend, predicted: " << nav->pose.mean << " expected: " << expected << "\n";
     ASSERT_LT_(std::abs(nav->pose.mean.yaw() - expected.yaw()), 0.02);
     ASSERT_LT_((nav->pose.mean.translation() - expected.translation()).norm(), 0.5 * JUMP);
+
+    if (!covarianceFails)
+    {
+        return;
+    }
+    // A pose that is dropped is not the start of the next predictions either:
+    const double yOfTheLastOne = pose_at(NUM_POSES - 1).mean.y();
+    double       y             = moved.y();
+    for (int iter = 0; iter < 800 && std::abs(y - yOfTheLastOne) > 0.5 * JUMP; iter++)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const auto later = est.estimated_navstate(stamp_of(NUM_POSES + 1), ODOM_FRAME);
+        y                = later.has_value() ? later->pose.mean.y() : moved.y();
+    }
+    ASSERT_NEAR_(y, yOfTheLastOne, 0.5 * JUMP);
 }
 #endif
 
@@ -313,7 +335,8 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     {
         test_equivalence();
 #if defined(MOLA_KERNEL_NAVSTATE_FILTER_HAS_FUSE_POSE_DEFERRED)
-        test_late_backend();
+        test_late_backend(false);
+        test_late_backend(true);
 #endif
         test_concurrency();
         test_reset_during_async();

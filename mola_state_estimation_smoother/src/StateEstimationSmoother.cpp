@@ -2937,6 +2937,7 @@ void StateEstimationSmoother::fuse_pose_deferred(
             {
                 MRPT_LOG_WARN_STREAM(
                     "fuse_pose_deferred(): covariance unavailable, reading dropped: " << e.what());
+                fastPredictor_->forget_raw_pose(frame_id, timestamp);
                 return;
             }
             fuse_pose_locked(timestamp, mrpt::poses::CPose3DPDFGaussian(mean, c), frame_id);
@@ -3519,13 +3520,14 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
         if (!gyroR && itRes != state_.prediction_residuals.end() &&
             itRes->second.count >= MIN_PREDICTION_RESIDUALS)
         {
-            unaided = unaided_prediction(
-                itRes->second.graphTwist.varRate, itRes->second.posesTwist.varRate,
-                itRes->second.meanDt, params_);
+            unaided = unaided_prediction(itRes->second, params_);
         }
-        if (!gyroR && dtPred > SAME_STAMP_TOLERANCE)
+        // At the pose itself, the velocity is that of the graph:
+        const auto velocity = unaided.choose(
+            ret.twist, dtPred > SAME_STAMP_TOLERANCE ? rawAnchor.twist : std::nullopt);
+        if (!gyroR)
         {
-            ret.twist = unaided.twist(ret.twist, rawAnchor.twist);
+            ret.twist = velocity.twist;
         }
         if (std::abs(dtPred) > prediction_max_time(params_, gyroR.has_value()))
         {
@@ -3544,7 +3546,7 @@ std::optional<NavState> StateEstimationSmoother::estimated_navstate(
         if (itRes != state_.prediction_residuals.end())
         {
             varRate = gyroR ? itRes->second.graphTwist.varRate
-                            : var_rate_over_gap(unaided.varRate, dtPred, unaided.meanDt);
+                            : var_rate_over_gap(velocity.varRate, dtPred, unaided.meanDt);
         }
         if (params_.predict_covariance_from_residuals &&
             itRes != state_.prediction_residuals.end() &&
@@ -6587,16 +6589,15 @@ std::shared_ptr<const Snapshot> StateEstimationSmoother::build_snapshot_locked()
     // Each source's own last raw pose in {odom_i}, for the frame-local path.
     for (const auto& [id, raw] : state_.last_raw_pose_by_source)
     {
-        snap->lastRawPoseBySource[id] =
-            Snapshot::RawSourcePose{raw.stamp, raw.pose, motion_for_prediction_locked(raw.stamp)};
+        snap->lastRawPoseBySource[id] = Snapshot::RawSourcePose{
+            raw.stamp, raw.pose, motion_for_prediction_locked(raw.stamp), raw.twist};
     }
     for (const auto& [id, res] : state_.prediction_residuals)
     {
         if (res.count >= MIN_PREDICTION_RESIDUALS)
         {
             snap->predictionVarRate[id] = res.graphTwist.varRate;
-            snap->unaidedPrediction[id] = unaided_prediction(
-                res.graphTwist.varRate, res.posesTwist.varRate, res.meanDt, params_);
+            snap->unaidedPrediction[id] = unaided_prediction(res, params_);
         }
     }
     snap->lastInputGapEnd = state_.last_input_gap_end;
@@ -6709,19 +6710,8 @@ void StateEstimationSmoother::update_prediction_residuals_locked(
     }
 
     // What the frame-local prediction would have said for this reading:
-    const bool withGyro = gyro_rotation_for_prediction(
-                              params_, gyroHistory_.get(),
-                              mrpt::Clock::toDouble(itRaw->second.stamp), mrpt::Clock::toDouble(t))
-                              .has_value();
-    // Under an acceleration, the error of a constant twist per unit time grows
-    // with the time (see var_rate_over_gap()):
-    auto&        s = state_.prediction_residuals[src];
-    const double scale =
-        (params_.predict_twist_from_poses && !withGyro && s.meanDt > 0 && dt > s.meanDt)
-            ? s.meanDt / dt
-            : 1.0;
-
-    const auto squaredErrors = [&](const mrpt::math::TTwist3D& twist)
+    auto&      s             = state_.prediction_residuals[src];
+    const auto squaredErrors = [&](const mrpt::math::TTwist3D& twist, const double scale)
     {
         const auto predicted = itRaw->second.pose.mean + body_twist_delta(params_, twist, dt);
         const auto err       = pose - predicted;
@@ -6737,8 +6727,9 @@ void StateEstimationSmoother::update_prediction_residuals_locked(
         return q;
     };
     const auto& graphTwist = *state_.filtered_predict_twist;
-    const auto  qGraph     = squaredErrors(graphTwist);
-    const auto  qPoses     = squaredErrors(itRaw->second.twist.value_or(graphTwist));
+    // Under an acceleration, the error of a constant twist per unit time grows
+    // with the time (see var_rate_over_gap()):
+    const double unaidedScale = (s.meanDt > 0 && dt > s.meanDt) ? s.meanDt / dt : 1.0;
 
     // Warm-up, while these errors are not used yet: seed the running mean with
     // their per-axis median, so a start-up transient (e.g. a source that is
@@ -6782,8 +6773,14 @@ void StateEstimationSmoother::update_prediction_residuals_locked(
         e.warmup.clear();
         e.warmup.shrink_to_fit();
     };
-    update(s.graphTwist, qGraph);
-    update(s.posesTwist, qPoses);
+    update(s.graphTwist, squaredErrors(graphTwist, 1.0));
+    if (params_.predict_twist_from_poses)
+    {
+        update(s.graphTwistUnaided, squaredErrors(graphTwist, unaidedScale));
+        update(
+            s.posesTwistUnaided,
+            squaredErrors(itRaw->second.twist.value_or(graphTwist), unaidedScale));
+    }
 }
 
 void StateEstimationSmoother::update_predict_twist_filter_locked(

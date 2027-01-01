@@ -26,6 +26,7 @@
 #include <mrpt/math/TTwist3D.h>
 #include <mrpt/poses/CPose3DPDFGaussian.h>
 
+#include <Eigen/Dense>
 #include <array>
 #include <cstdint>
 #include <map>
@@ -41,58 +42,47 @@ namespace mola::state_estimation_smoother
  *  angular velocities. */
 struct UnaidedPrediction
 {
-    bool                  linearFromPoses  = false;
-    bool                  angularFromPoses = false;
-    std::array<double, 6> varRate{};  //!< See twist_cov_from_residuals()
+    /// Running prediction errors with the twist of the newest keyframe, see
+    /// twist_cov_from_residuals()
+    std::array<double, 6> graphVarRate{};
+    /// The same with the twist of the poses, if it may be used
+    std::optional<std::array<double, 6>> posesVarRate;
     /// Mean time between the poses [s], or 0 not to let the errors grow over gaps
     double meanDt = 0;
 
-    UnaidedPrediction() = default;
-    explicit UnaidedPrediction(const std::array<double, 6>& graphTwistVar) : varRate(graphTwistVar)
+    /// A velocity and its errors
+    struct Velocity
     {
-    }
-    UnaidedPrediction(
-        const std::array<double, 6>& graphTwistVar, const std::array<double, 6>& posesTwistVar,
-        double meanTimeBetweenPoses)
-        : varRate(graphTwistVar), meanDt(meanTimeBetweenPoses)
-    {
-        const auto posesAreBetter = [&](size_t i0)
-        {
-            return posesTwistVar[i0] + posesTwistVar[i0 + 1] + posesTwistVar[i0 + 2] <
-                   graphTwistVar[i0] + graphTwistVar[i0 + 1] + graphTwistVar[i0 + 2];
-        };
-        linearFromPoses  = posesAreBetter(0);
-        angularFromPoses = posesAreBetter(3);
-        for (size_t i = 0; i < 3; i++)
-        {
-            if (linearFromPoses)
-            {
-                varRate[i] = posesTwistVar[i];
-            }
-            if (angularFromPoses)
-            {
-                varRate[i + 3] = posesTwistVar[i + 3];
-            }
-        }
-    }
+        mrpt::math::TTwist3D  twist;
+        std::array<double, 6> varRate{};
+    };
 
-    [[nodiscard]] mrpt::math::TTwist3D twist(
+    /// posesTwist: empty if unknown, e.g. after a gap
+    [[nodiscard]] Velocity choose(
         const mrpt::math::TTwist3D&                graphTwist,
         const std::optional<mrpt::math::TTwist3D>& posesTwist) const
     {
-        auto tw = graphTwist;
-        for (int i = 0; posesTwist && i < 3; i++)
+        Velocity ret{graphTwist, graphVarRate};
+        if (!posesTwist || !posesVarRate)
         {
-            if (linearFromPoses)
+            return ret;
+        }
+        const auto sum3 = [](const std::array<double, 6>& v, size_t i0)
+        { return v[i0] + v[i0 + 1] + v[i0 + 2]; };
+
+        for (const size_t i0 : {0, 3})  // linear, angular
+        {
+            if (sum3(*posesVarRate, i0) >= sum3(graphVarRate, i0))
             {
-                tw[i] = (*posesTwist)[i];
+                continue;
             }
-            if (angularFromPoses)
+            for (size_t i = i0; i < i0 + 3; i++)
             {
-                tw[i + 3] = (*posesTwist)[i + 3];
+                ret.twist[static_cast<int>(i)] = (*posesTwist)[static_cast<int>(i)];
+                ret.varRate[i]                 = (*posesVarRate)[i];
             }
         }
-        return tw;
+        return ret;
     }
 };
 
@@ -147,6 +137,8 @@ struct Snapshot
         mrpt::Clock::time_point         stamp;
         mrpt::poses::CPose3DPDFGaussian pose;  //!< in {odom_i}
         std::optional<MotionState>      motion;  //!< for accelerometer_propagation only
+        /// See update_twist_from_poses()
+        std::optional<mrpt::math::TTwist3D> twist;
     };
     std::map<odometry_frameid_t, RawSourcePose> lastRawPoseBySource;
 

@@ -58,6 +58,18 @@ void FastPredictor::note_observation_stamp(const mrpt::Clock::time_point& obsSta
     }
 }
 
+void FastPredictor::forget_raw_pose(
+    const std::string& frame_id, const mrpt::Clock::time_point& stamp)
+{
+    std::lock_guard<std::mutex> lck(mtx_);
+
+    const auto it = newestRawPose_.find(frame_id);
+    if (it != newestRawPose_.end() && it->second.stamp == stamp)
+    {
+        newestRawPose_.erase(it);
+    }
+}
+
 void FastPredictor::note_raw_pose(
     const std::string& frame_id, const mrpt::Clock::time_point& stamp,
     const mrpt::poses::CPose3D& pose, const Parameters& params)
@@ -260,9 +272,16 @@ std::optional<NavState> FastPredictor::predict(
             rawAnchor.stamp     = newestRaw->stamp;
             rawAnchor.pose.mean = newestRaw->pose;
             rawAnchor.motion.reset();
-            ret.twist = unaided.twist(ret.twist, newestRaw->twist);
+            rawAnchor.twist = newestRaw->twist;
         }
         const double dtPred = mrpt::system::timeDifference(rawAnchor.stamp, t_query);
+        // At the pose itself, the velocity is that of the graph:
+        const auto velocity = unaided.choose(
+            ret.twist, dtPred > SAME_STAMP_TOLERANCE ? rawAnchor.twist : std::nullopt);
+        if (!gyroR)
+        {
+            ret.twist = velocity.twist;
+        }
         if (std::abs(dtPred) > prediction_max_time(params, gyroR.has_value()))
         {
             return std::nullopt;
@@ -278,7 +297,7 @@ std::optional<NavState> FastPredictor::predict(
         if (itRes != snap->predictionVarRate.end())
         {
             varRate =
-                gyroR ? itRes->second : var_rate_over_gap(unaided.varRate, dtPred, unaided.meanDt);
+                gyroR ? itRes->second : var_rate_over_gap(velocity.varRate, dtPred, unaided.meanDt);
         }
         if (fromResiduals)
         {

@@ -320,10 +320,10 @@ Other behavior:
 - `predict_twist_from_poses` (default off, `MOLA_NAVSTATE_TWIST_FROM_POSES`), only
   for frame-local predictions that no gyroscope covers: `UnaidedPrediction`
   (`Snapshot.h`) takes the linear and the angular velocity from the source's own
-  last poses where their running errors are smaller than those of the graph's twist
-  (loose kinematic links make it about 1 s late); with `async_backend` the anchor
-  is the newest pose, solved or not; the error rate grows over gaps. For cars.
-  Hand-held, one wrong registration feeds itself through it.
+  last poses where their running errors are smaller than those of the graph's
+  twist, each with its own errors; with `async_backend` the anchor is the newest
+  pose, solved or not; the error rate grows over gaps. For cars, not for
+  hand-held sensors (`test-predict-twist-from-poses`).
 - Linear kinematics (`sigma_random_walk_acceleration_linear` 5 m/s²,
   `sigma_integrator_position` 1 m, YAML and C++): a prior on accelerations,
   centripetal included. An accurate odometry-frame pose source must come out

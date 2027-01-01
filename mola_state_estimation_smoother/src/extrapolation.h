@@ -302,14 +302,16 @@ inline std::array<double, 6> var_rate_over_gap(
     return varRate;
 }
 
-/** See UnaidedPrediction. The two first arguments are the running prediction
- *  errors with the twist of the newest keyframe and with that of the poses. */
-inline UnaidedPrediction unaided_prediction(
-    const std::array<double, 6>& graphTwistVar, const std::array<double, 6>& posesTwistVar,
-    const double meanDt, const Parameters& params)
+/** See UnaidedPrediction. `residuals` is a State::PredictionResiduals. */
+template <class Residuals>
+UnaidedPrediction unaided_prediction(const Residuals& residuals, const Parameters& params)
 {
-    return params.predict_twist_from_poses ? UnaidedPrediction(graphTwistVar, posesTwistVar, meanDt)
-                                           : UnaidedPrediction(graphTwistVar);
+    if (!params.predict_twist_from_poses)
+    {
+        return {residuals.graphTwist.varRate, std::nullopt, 0};
+    }
+    return {
+        residuals.graphTwistUnaided.varRate, residuals.posesTwistUnaided.varRate, residuals.meanDt};
 }
 
 /** Twist covariance of a frame-local prediction from the source's prediction

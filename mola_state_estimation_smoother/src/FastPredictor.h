@@ -73,6 +73,10 @@ class FastPredictor
         const std::string& frame_id, const mrpt::Clock::time_point& stamp,
         const mrpt::poses::CPose3D& pose, const Parameters& params);
 
+    /// Undoes note_raw_pose() for a pose that was discarded afterwards, unless a
+    /// newer one has already replaced it.
+    void forget_raw_pose(const std::string& frame_id, const mrpt::Clock::time_point& stamp);
+
     /// Real-time "now" stamp: the latest observation stamp advanced by the
     /// wallclock elapsed since it was received. nullopt if none seen yet.
     [[nodiscard]] std::optional<mrpt::Clock::time_point> get_current_extrapolated_stamp() const;
